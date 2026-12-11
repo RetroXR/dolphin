@@ -296,15 +296,39 @@ static void sigsegv_handler(int sig, siginfo_t* info, void* raw_context)
   if (Core::System::GetInstance().GetJitInterface().HandleFault(bad_address, ctx))
     return;
 
-  // If JIT didn't handle the signal, restore the original handler and invoke it.
+  // Not ours. Hand it to the handler installed before ours, with the ORIGINAL
+  // siginfo and context, and stay installed.
+  //
+  // This used to restore that handler and raise(sig). A raised signal is a new
+  // one (SI_TKILL) with no fault address and the context of raise() itself, so
+  // the next handler could never recognise a fault that WAS its own: with
+  // another emulator core in the process (RetroXR runs several), every one of
+  // flycast's fastmem faults that reached us first came back to flycast as an
+  // "invalid access to <pid/uid>" and killed the process within seconds, and
+  // Dolphin's own handler was gone for good after the first one.
   const auto& old_sa =
 #if defined(__APPLE__)
       (sig == SIGBUS) ? old_sa_bus :
 #endif
                         old_sa_segv;
 
+  if ((old_sa.sa_flags & SA_SIGINFO) != 0)
+  {
+    if (old_sa.sa_sigaction != nullptr)
+    {
+      old_sa.sa_sigaction(sig, info, raw_context);
+      return;
+    }
+  }
+  else if (old_sa.sa_handler != SIG_DFL && old_sa.sa_handler != SIG_IGN)
+  {
+    old_sa.sa_handler(sig);
+    return;
+  }
+
+  // Nobody before us: let the default action have it. Returning re-runs the
+  // faulting instruction, which faults again under SIG_DFL with its real address.
   sigaction(sig, &old_sa, nullptr);
-  raise(sig);
 }
 
 void InstallExceptionHandler()
