@@ -1,6 +1,8 @@
 #include <libretro.h>
 #include <atomic>
 #include <condition_variable>
+#include <mutex>
+#include <vector>
 #include "Core/State.h"
 #include "Core/System.h"
 #include "AudioCommon/SoundStream.h"
@@ -48,6 +50,10 @@ private:
 
   s16 m_buffer[MAX_SAMPLES * 2];
   s16 m_speaker_buffer[MAX_SAMPLES * 2];
+  // Blocks mixed on a dual core machine's CPU thread, sent from retro_run, the
+  // one thread a frontend takes callbacks on.
+  std::mutex m_held_mutex;
+  std::vector<s16> m_held;
   std::atomic<bool> m_callback_received{false};
   unsigned m_sample_rate{DEFAULT_SAMPLE_RATE};
 };

@@ -6,6 +6,7 @@ add_library(dolphin_libretro SHARED
   GBALink.cpp
   Host.cpp
   Input.cpp
+  Link.cpp
   Log.cpp
   Main.cpp
   Memcard.cpp

@@ -133,6 +133,7 @@ void retro_deinit(void)
   // Backstop for retro_unload_game: no thread of ours may outlive the library.
   SerialInterface::GBAConnectionWaiter_Shutdown();
   Libretro::DetachEthernetLinks();
+  Libretro::Link::Shutdown();
 #ifdef PERF_TEST
   perf_cb.perf_log();
 #endif
@@ -490,15 +491,37 @@ void retro_run(void)
   RETRO_PERFORMANCE_INIT(dolphin_main_func);
   RETRO_PERFORMANCE_START(dolphin_main_func);
 
+  // In dual core on a link bus every frame is stepped from a pause, the first
+  // too: the CPU thread starts out running freely, and a frame on the bus must
+  // start where the frame step does. No link event is due yet, so the CPU thread
+  // is not waiting on this one.
+  if (system.IsDualCoreMode() && Libretro::Link::HasBus() && !Core::s_frame_step)
+  {
+    while (Core::GetState(system) == Core::State::Starting)
+      Common::SleepCurrentThread(1);
+    if (Core::GetState(system) == Core::State::Running)
+      Core::SetState(system, Core::State::Paused);
+  }
+
+  // With a port on the frontend's link bus the frame ends by emulated time, and
+  // the bus is met at both of its edges.
+  Libretro::Link::FrameStart();
+
   if (system.IsDualCoreMode())
   {
     Core::DoFrameStep(system);
     system.GetFifo().RunGpuLoop();
+    // On the bus the frame ends at its end tick, and until then the CPU thread
+    // may hand this one link calls: the GPU loop runs until it gets there.
+    while (Libretro::Link::FrameOpen() && Core::GetState(system) == Core::State::Running)
+      system.GetFifo().RunGpuLoop();
   }
   else
   {
     system.GetCPU().RunSingleFrame();
   }
+
+  Libretro::Link::FrameEnd();
 
   RETRO_PERFORMANCE_STOP(dolphin_main_func);
 

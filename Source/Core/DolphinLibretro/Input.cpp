@@ -32,6 +32,7 @@
 #include "Core/System.h"
 #include "Core/WiiUtils.h"
 #include "DolphinLibretro/Input.h"
+#include "DolphinLibretro/Link.h"
 #include "DolphinLibretro/Common/Globals.h"
 #include "DolphinLibretro/Common/Options.h"
 #include "InputCommon/ControlReference/ControlReference.h"
@@ -1480,6 +1481,9 @@ void retro_set_controller_port_device_gc(unsigned port, unsigned device)
 
   Config::SetBaseOrCurrent(Config::GetInfoForSIDevice(si_port), si_device);
   si.ChangeDevice(Config::Get(Config::GetInfoForSIDevice(si_port)), si_port);
+  // The lead on the frontend's bus from now, so that a cable joined to it before
+  // the next frame finds it there.
+  Libretro::PlugGBALink(static_cast<unsigned>(si_port), device == RETRO_DEVICE_GBA_LINK);
 
   if (device == RETRO_DEVICE_GBA_LINK)
   {

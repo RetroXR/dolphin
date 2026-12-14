@@ -30,9 +30,6 @@ public:
   bool Connect();
   bool IsConnected();
   void ClockSync(Core::System& system);
-  // Let a Game Boy Advance on a frontend-hosted bus run up to `ticks` of this
-  // GameCube's clock, and wait until it has. A no-op on sockets.
-  void RunUpTo(u64 ticks);
   void Send(const u8* si_buffer);
   int Receive(u8* si_buffer, u8 bytes);
   void Flush();
@@ -64,6 +61,10 @@ public:
   int TransferInterval() override;
   DataResponse GetData(u32& hi, u32& low) override;
   void SendCommand(u32 command, u8 poll) override;
+#ifdef __LIBRETRO__
+  // On a bus a transfer may be in flight at a frame edge, where a state is saved.
+  void DoState(PointerWrap& p) override;
+#endif
 
 private:
   enum class NextAction

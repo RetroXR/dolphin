@@ -1,8 +1,11 @@
+#include <algorithm>
 #include <libretro.h>
 #include "Audio.h"
 #include "Common/Logging/Log.h"
 #include "Common/Thread.h"
 #include "Core/Config/MainSettings.h"
+#include "Core/Core.h"
+#include "Core/System.h"
 #include "AudioCommon/AudioCommon.h"
 #include "VideoCommon/Present.h"
 #include "DolphinLibretro/Common/Globals.h"
@@ -199,6 +202,12 @@ void Stream::MixBlock(unsigned int num_samples)
     }
   }
 
+  if (Core::IsCPUThread() && Core::System::GetInstance().IsDualCoreMode())
+  {
+    std::lock_guard lock(m_held_mutex);
+    m_held.insert(m_held.end(), m_buffer, m_buffer + num_samples * 2);
+    return;
+  }
   batch_cb(m_buffer, num_samples);
 }
 
@@ -266,6 +275,20 @@ void Stream::MixAndPush(unsigned int num_samples)
 
 void Stream::PushAudioForFrame()
 {
+  if (batch_cb)
+  {
+    std::vector<s16> held;
+    {
+      std::lock_guard lock(m_held_mutex);
+      held.swap(m_held);
+    }
+    for (size_t at = 0; at < held.size(); at += MAX_SAMPLES * 2)
+    {
+      const size_t frames = std::min<size_t>(MAX_SAMPLES, (held.size() - at) / 2);
+      batch_cb(held.data() + at, frames);
+    }
+  }
+
   if (g_use_call_back_audio != CallBackMode::SYNC_PER_FRAME || !m_mixer || !batch_cb)
     return;
 

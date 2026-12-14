@@ -419,9 +419,20 @@ bool retro_load_game(const struct retro_game_info* game)
   // JIT cache mid-game.
   Core::SetForceDeterminism(Libretro::GetOption<bool>(core::DETERMINISM, /*def=*/false));
 
-  // dual core (true) or single core (false)
-  Config::SetBase(Config::MAIN_CPU_THREAD,
-    Libretro::GetOption<bool>(core::MAIN_CPU_THREAD, /*def=*/true));
+  // dual core (true) or single core (false). Single core while the frontend
+  // hosts a link bus, unless set to always: dual core hands every link call
+  // over to the retro_run thread, which is slower.
+  {
+    const std::string cpu_thread =
+        Libretro::GetOption<std::string>(core::MAIN_CPU_THREAD, "enabled");
+    bool dual_core = cpu_thread == "enabled" || cpu_thread == "always";
+    if (dual_core && cpu_thread != "always" && Libretro::Link::Probe())
+    {
+      INFO_LOG_FMT(BOOT, "Single core: the frontend hosts a link bus");
+      dual_core = false;
+    }
+    Config::SetBase(Config::MAIN_CPU_THREAD, dual_core);
+  }
 
   Config::SetBase(Config::MAIN_ENABLE_CHEATS,
                      Libretro::GetOption<bool>(core::CHEATS_ENABLED, /*def=*/false));
@@ -810,6 +821,11 @@ bool retro_load_game(const struct retro_game_info* game)
 
   Libretro::Input::InitStage2();
 
+  // After the boot, which settles whether this is a Wii and so the clock of
+  // every link port.
+  Libretro::Link::DescribePorts();
+  Libretro::PlugConfiguredGBALinks();
+
   const bool importCheats = Libretro::GetOption<bool>(retroarch_core::CHEATS_IMPORT, true);
 
   if (importCheats && !no_content)
@@ -865,9 +881,10 @@ void retro_unload_game(void)
 {
   auto& system = Core::System::GetInstance();
 
-  // Off the Ethernet cable before anything waits on the CPU thread: one parked on
-  // a console the frontend has stopped too would hold up the stop below for ever.
+  // Off the link bus before anything waits on the CPU thread: one waiting on a
+  // hand-over would hold up the stop below for ever.
   Libretro::DetachEthernetLinks();
+  Libretro::Link::Shutdown();
 
   if (Core::IsRunning(system))
   {

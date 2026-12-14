@@ -23,6 +23,7 @@
 #include "Core/HW/SystemTimers.h"
 #include "Core/HW/VideoInterface.h"
 #include "Core/HW/WII_IPC.h"
+#include "Core/Host.h"
 #include "Core/IOS/IOS.h"
 #include "Core/State.h"
 #include "Core/System.h"
@@ -59,6 +60,10 @@ void Init(Core::System& system, const Sram* override_sram)
   }
 
   system.GetMemory().InitMMIO(system);
+
+#ifdef __LIBRETRO__
+  Host_LinkInit(system);
+#endif
 }
 
 void Shutdown(Core::System& system)
@@ -117,5 +122,11 @@ void DoState(Core::System& system, PointerWrap& p)
   }
 
   p.DoMarker("WIIHW");
+
+#ifdef __LIBRETRO__
+  // After every device, so a port's messages come back to the devices they are for.
+  Host_LinkDoState(p);
+  p.DoMarker("Link");
+#endif
 }
 }  // namespace HW

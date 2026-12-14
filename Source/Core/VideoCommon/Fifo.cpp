@@ -147,6 +147,11 @@ void FifoManager::StopGpuLoop()
 {
   m_gpu_mainloop.Stop(Common::BlockingLoop::StopMode::NonBlock);
 }
+
+void FifoManager::WakeGpuLoop()
+{
+  m_gpu_mainloop.Wakeup();
+}
 #endif
 
 void FifoManager::EmulatorState(bool running)
@@ -303,6 +308,10 @@ void FifoManager::RunGpuLoop()
       [this] {
         // Run events from the CPU thread.
         AsyncRequests::GetInstance()->PullEvents();
+#ifdef __LIBRETRO__
+        // Link calls the CPU thread hands to this one, which runs retro_run.
+        Host_LinkService();
+#endif
 
         // Do nothing while paused
         if (!m_emu_running_state.IsSet())

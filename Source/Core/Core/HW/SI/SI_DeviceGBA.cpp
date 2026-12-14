@@ -11,6 +11,7 @@
 #include <queue>
 #include <thread>
 
+#include "Common/ChunkFile.h"
 #include "Common/CommonTypes.h"
 #include "Common/Flag.h"
 #include "Common/Logging/Log.h"
@@ -154,8 +155,7 @@ void GBASockServer::ClockSync(Core::System& system)
   // because TCP has no shared clock and the Game Boy Advance would otherwise
   // have no idea how far to run; a frontend running both emulators has a clock
   // they are both on, and converts between a GameCube's tick rate and a GBA's
-  // itself. Letting the other machine catch up is all that is left, and that is
-  // what RunUpTo does, in the SI device where the wait belongs.
+  // itself. All that is left is the tick the command goes out at.
   if (Transport())
   {
     m_last_time_slice = system.GetCoreTiming().GetTicks();
@@ -258,7 +258,8 @@ void GBASockServer::Send(const u8* si_buffer)
 int GBASockServer::Receive(u8* si_buffer, u8 bytes)
 {
   if (Transport())
-    return m_transport->Receive(si_buffer, bytes);
+    return m_transport->Receive(si_buffer, bytes,
+                                Core::System::GetInstance().GetCoreTiming().GetTicks());
 
   if (!m_client)
     return 0;
@@ -291,18 +292,14 @@ int GBASockServer::Receive(u8* si_buffer, u8 bytes)
   return static_cast<int>(std::min(num_received, recv_data.size()));
 }
 
-void GBASockServer::RunUpTo(u64 ticks)
-{
-  if (Transport())
-    m_transport->RunUpTo(ticks);
-}
-
 void GBASockServer::Flush()
 {
-  // Nothing to flush on a bus: it delivers what was sent, in order, and there
-  // are no replies left over from a poll that timed out.
+  // On a bus, a reply that landed after its transfer was over.
   if (Transport())
+  {
+    m_transport->Flush(Core::System::GetInstance().GetCoreTiming().GetTicks());
     return;
+  }
 
   if (!m_client)
     return;
@@ -358,12 +355,8 @@ int CSIDevice_GBA::RunBuffer(u8* buffer, int request_length)
     if (transfer_time > elapsed_time)
       return 0;
 
-    // On a bus the answer is not sitting in a socket waiting to be read: the
-    // Game Boy Advance has to have RUN to the point where it gave one. Waiting
-    // for it here is the whole of the clock the socket version has to fake with
-    // a time slice, and it is why this can be exact where that one is a guess.
-    m_sock_server.RunUpTo(m_timestamp_sent + static_cast<u64>(transfer_time));
-
+    // On a bus the reply is already here: it lands before the transfer time is
+    // up, and this console has run no further than the Game Boy Advance has.
     m_next_action = NextAction::ReceiveResponse;
     [[fallthrough]];
   }
@@ -420,4 +413,13 @@ DataResponse CSIDevice_GBA::GetData(u32& hi, u32& low)
 void CSIDevice_GBA::SendCommand(u32 command, u8 poll)
 {
 }
+
+#ifdef __LIBRETRO__
+void CSIDevice_GBA::DoState(PointerWrap& p)
+{
+  p.Do(m_next_action);
+  p.Do(m_last_cmd);
+  p.Do(m_timestamp_sent);
+}
+#endif
 }  // namespace SerialInterface

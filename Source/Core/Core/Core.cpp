@@ -122,6 +122,10 @@ std::atomic<bool> s_frame_step = false;
 static
 #endif
 std::atomic<bool> s_stop_frame_step;
+#ifdef __LIBRETRO__
+// Set and read on the CPU thread, which in single core is the retro_run thread.
+static bool s_frame_end_by_time = false;
+#endif
 
 // Threads other than the CPU thread must hold this when taking on the role of the CPU thread.
 // The CPU thread is not required to hold this when doing normal work, but must hold it if writing
@@ -998,7 +1002,11 @@ void Callback_FramePresented(const PresentInfo& present_info)
 // Called from VideoInterface::Update (CPU thread) at emulated field boundaries
 void Callback_NewField(Core::System& system)
 {
+#ifdef __LIBRETRO__
+  if (s_frame_step && !s_frame_end_by_time)
+#else
   if (s_frame_step)
+#endif
   {
 #ifndef __LIBRETRO__
     // To ensure that s_stop_frame_step is up to date, wait for the GPU thread queue to empty,
@@ -1019,7 +1027,7 @@ void Callback_NewField(Core::System& system)
 
   AchievementManager::GetInstance().DoFrame();
 #ifdef __LIBRETRO__
-  if (system.IsDualCoreMode())
+  if (system.IsDualCoreMode() && !s_frame_end_by_time)
     system.GetFifo().StopGpuLoop();
 #endif
 }
@@ -1205,6 +1213,28 @@ void SingleCorePostRunShutdown()
     INFO_LOG_FMT(CONSOLE, "{}", StopMessage(true, "GDB stopped."));
     INFO_LOG_FMT(GDB_STUB, "Killed by CPU shutdown");
   }
+}
+
+void SetFrameEndByTime(bool on)
+{
+  s_frame_end_by_time = on;
+}
+
+void EndFrameByTime(Core::System& system)
+{
+  if (!s_frame_end_by_time)
+    return;
+  // As Callback_NewField does at a field: the CPU stops after this event, and the
+  // events still due wait for the next frame step.
+  system.GetCoreTiming().EndDispatch();
+  if (s_frame_step)
+  {
+    s_frame_step = false;
+    system.GetCPU().Break();
+    NotifyStateChanged(Core::GetState(system));
+  }
+  if (system.IsDualCoreMode())
+    system.GetFifo().StopGpuLoop();
 }
 #endif
 

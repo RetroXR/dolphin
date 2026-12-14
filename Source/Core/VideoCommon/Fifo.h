@@ -77,6 +77,7 @@ public:
   void ResetVideoBuffer();
 #ifdef __LIBRETRO__
   void StopGpuLoop();
+  void WakeGpuLoop();
 #endif
 
 private:

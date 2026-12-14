@@ -219,6 +219,13 @@ void UpdateTitle(Core::System& system);
   extern std::thread s_emu_thread;
   extern std::atomic<bool> s_frame_step;
   extern std::atomic<bool> s_stop_frame_step;
+
+  // On, a frame step ends by emulated time, at EndFrameByTime, and not on a VI
+  // field: the link bus needs every retro_run to cover the same span.
+  void SetFrameEndByTime(bool on);
+  // From a CoreTiming event: the frame step ends here, and the events still due
+  // run in the next one.
+  void EndFrameByTime(Core::System& system);
 #endif
 
 }  // namespace Core

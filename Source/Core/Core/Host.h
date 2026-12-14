@@ -45,11 +45,10 @@ public:
 // running, sharing a bus the frontend hosts.
 //
 // Dolphin has always been able to do this over a pair of TCP sockets, which is
-// what GBASockServer speaks, and a socket is a poor way to carry a link that
-// polls a thousand times a second: there is no shared clock, so one end has to
-// send the other a time slice, and the round trip costs more than the transfer
-// it carries. A frontend running both emulators can do better, because it has a
-// clock both of them are on.
+// what GBASockServer speaks. A socket has no shared clock, so one end sends the
+// other a time slice. A frontend running both emulators has a clock both are on:
+// it runs this GameCube no further than the Game Boy Advance has promised, so a
+// reply is on hand when the transfer time is up, and nothing has to wait.
 //
 // Returns nullptr in frontends that have no such bus, which is all of them
 // except libretro; those keep the sockets.
@@ -62,13 +61,12 @@ public:
   // as an unplugged socket does.
   virtual bool Connected() = 0;
 
-  // Let the Game Boy Advance run up to `ticks`, in this GameCube's units, and
-  // wait until it has. This is the shared clock: it replaces the time slice the
-  // socket version has to send because TCP has none.
-  virtual void RunUpTo(u64 ticks) = 0;
-
+  // A command, `len` bytes, the GameCube starts sending at `ticks`.
   virtual void Send(const u8* data, size_t len, u64 ticks) = 0;
-  virtual int Receive(u8* data, u8 bytes) = 0;
+  // The reply that has landed by `ticks`, if any; the number of bytes copied.
+  virtual int Receive(u8* data, u8 bytes, u64 ticks) = 0;
+  // Throws away whatever landed before `ticks`, when a transfer starts there.
+  virtual void Flush(u64 ticks) = 0;
 };
 
 std::unique_ptr<GBALinkTransport> Host_CreateGBALinkTransport(int device_number);
@@ -109,6 +107,21 @@ public:
 };
 
 std::unique_ptr<EthernetLinkTransport> Host_CreateEthernetLinkTransport(u64 ticks_per_second);
+
+#ifdef __LIBRETRO__
+class PointerWrap;
+namespace Core
+{
+class System;
+}
+// The frontend's link bus, for the libretro core only. Init registers its timing
+// events (HW::Init), DoState saves what it holds (HW::DoState), and Service runs
+// the link calls the CPU thread hands over to the thread running retro_run, from
+// the GPU loop in dual core.
+void Host_LinkInit(Core::System& system);
+void Host_LinkDoState(PointerWrap& p);
+void Host_LinkService();
+#endif
 
 enum class HostMessageID
 {
