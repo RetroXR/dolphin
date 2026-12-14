@@ -19,7 +19,7 @@
 #include "Core/Host.h"
 
 #include "DolphinLibretro/Link.h"
-#include "DolphinLibretro/LinkInterface.h"
+#include <libretro.h>
 #include "DolphinLibretro/Log.h"
 
 namespace Libretro
@@ -88,7 +88,7 @@ public:
   void Send(const u8* frame, size_t len, u64 tick) override
   {
     if (!m_detached)
-      m_link->send(m_handle, tick, RETRO_LINK_BROADCAST, frame, len);
+      m_link->send_msg(m_handle, tick, RETRO_LINK_BROADCAST, frame, len);
   }
 
   bool Receive(u8* frame, size_t* len, u64* tick) override
@@ -96,7 +96,7 @@ public:
     if (m_detached)
       return false;
     unsigned from = 0;
-    return m_link->recv(m_handle, tick, &from, frame, len);
+    return m_link->recv_msg(m_handle, tick, &from, frame, len);
   }
 
 private:
