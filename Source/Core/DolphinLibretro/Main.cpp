@@ -132,7 +132,6 @@ void retro_deinit(void)
   Libretro::g_emuthread_launched = false;
   // Backstop for retro_unload_game: no thread of ours may outlive the library.
   SerialInterface::GBAConnectionWaiter_Shutdown();
-  Libretro::DetachEthernetLinks();
   Libretro::Link::Shutdown();
 #ifdef PERF_TEST
   perf_cb.perf_log();

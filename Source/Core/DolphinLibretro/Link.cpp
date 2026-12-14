@@ -706,11 +706,6 @@ void DoState(PointerWrap& p)
 }
 }  // namespace Libretro::Link
 
-const retro_link_interface* Libretro::GetLinkInterface()
-{
-  return Link::HasBus() ? &Link::s_link : nullptr;
-}
-
 void Host_LinkInit(Core::System& system)
 {
   auto& core_timing = system.GetCoreTiming();

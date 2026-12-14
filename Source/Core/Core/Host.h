@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -78,9 +79,9 @@ std::unique_ptr<GBALinkTransport> Host_CreateGBALinkTransport(int device_number)
 //
 // What crosses is one Ethernet frame per message, exactly as it is on the wire.
 // What the bus adds is a clock: every frame is stamped with the moment it lands,
-// in this console's ticks, and a console may only run as far as every other one
-// has promised not to send anything before. So two consoles hear each other at
-// the same emulated moments however the host's threads happen to run.
+// in this console's ticks, and a console runs only as far as every other one
+// has promised not to send anything before. So consoles hear each other at the
+// same emulated moments however the host's threads happen to run.
 //
 // Returns nullptr in frontends that have no such bus, which is all of them
 // except libretro.
@@ -93,20 +94,20 @@ public:
   // far end, and a frame sent goes nowhere.
   virtual unsigned Peers() = 0;
 
-  // Say that this console stands at `now` and will send nothing that lands
-  // before `safe`, then wait until it may run to `request`. All in this
-  // console's ticks. Returns true when the cable has changed since the last
-  // call: somebody was plugged in or pulled out.
-  virtual bool Advance(u64 now, u64 safe, u64 request) = 0;
-
+  // Sent no earlier than the promise, `lead` ticks past where the console stood
+  // at the last meeting with the cable.
   virtual void Send(const u8* frame, size_t len, u64 tick) = 0;
 
-  // The next frame off the cable and the tick it lands at, oldest first.
-  // `len` is the buffer's size on the way in and the frame's on the way out.
-  virtual bool Receive(u8* frame, size_t* len, u64* tick) = 0;
+  // The next frame off the cable that has landed by `now`, oldest first. `len`
+  // is the buffer's size on the way in and the frame's on the way out.
+  virtual bool Receive(u8* frame, size_t* len, u64 now) = 0;
 };
 
-std::unique_ptr<EthernetLinkTransport> Host_CreateEthernetLinkTransport(u64 ticks_per_second);
+// `lead`: how far ahead of where it stands the console promises to send
+// nothing; `grain`: how far it runs between meetings with the cable, in ticks.
+// `on_landing` is called on the CPU thread when a frame lands.
+std::unique_ptr<EthernetLinkTransport>
+Host_CreateEthernetLinkTransport(u64 lead, u64 grain, std::function<void()> on_landing);
 
 #ifdef __LIBRETRO__
 class PointerWrap;

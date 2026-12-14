@@ -99,7 +99,8 @@ std::unique_ptr<GBALinkTransport> Host_CreateGBALinkTransport(int)
   return nullptr;
 }
 
-std::unique_ptr<EthernetLinkTransport> Host_CreateEthernetLinkTransport(u64)
+std::unique_ptr<EthernetLinkTransport> Host_CreateEthernetLinkTransport(u64, u64,
+                                                                        std::function<void()>)
 {
   // No frontend-hosted bus here; the broadband adapter's other backends stand.
   return nullptr;

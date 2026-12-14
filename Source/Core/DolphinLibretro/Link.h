@@ -67,16 +67,8 @@ bool FrameOpen();
 void Shutdown();
 }  // namespace Libretro::Link
 
-struct retro_link_interface;
-
 namespace Libretro
 {
-// The frontend's bus, or nullptr when it has none, for the broadband adapter,
-// which still meets the bus on its own (EthernetLink.cpp).
-const retro_link_interface* GetLinkInterface();
-// Takes every broadband adapter off the bus (EthernetLink.cpp).
-void DetachEthernetLinks();
-
 // A Game Boy Advance cable plugged into controller port `port` (0-3), or pulled
 // out (GBALink.cpp). Outside retro_run, on its thread.
 void PlugGBALink(unsigned port, bool plugged);

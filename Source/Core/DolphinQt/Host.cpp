@@ -334,7 +334,8 @@ std::unique_ptr<GBAHostInterface> Host_CreateGBAHost(std::weak_ptr<HW::GBA::Core
 }
 #endif
 
-std::unique_ptr<EthernetLinkTransport> Host_CreateEthernetLinkTransport(u64)
+std::unique_ptr<EthernetLinkTransport> Host_CreateEthernetLinkTransport(u64, u64,
+                                                                        std::function<void()>)
 {
   // No frontend-hosted bus here; the broadband adapter's other backends stand.
   return nullptr;

@@ -883,7 +883,6 @@ void retro_unload_game(void)
 
   // Off the link bus before anything waits on the CPU thread: one waiting on a
   // hand-over would hold up the stop below for ever.
-  Libretro::DetachEthernetLinks();
   Libretro::Link::Shutdown();
 
   if (Core::IsRunning(system))

@@ -14,9 +14,9 @@
 //
 // The pacing is the PS2 network adapter's, and its i.LINK cable's before it: a
 // console promises the others not to send anything that lands within the next
-// millisecond, may run only as far as every other console has promised, and
-// meets the cable twice per promise so that consoles a little apart run
-// together instead of taking turns.
+// millisecond, and meets the cable twice per promise so that consoles a little
+// apart run together instead of taking turns. The meetings themselves are the
+// frontend link's, shared with the console's other ports (libretro's Link.cpp).
 //
 // DHCP is answered inside the console, as a router on the cable would, with an
 // address that is this console's alone: 10.x.y.z/8, x.y.z the tail of its MAC.
@@ -53,9 +53,6 @@ CoreTiming::EventType* s_et_link_tick = nullptr;
 // wire pads every frame to.
 constexpr size_t FRAME_MAX = 1518;
 constexpr size_t FRAME_MIN = 60;
-// Frames received and not yet due. Past this the rest wait on the bus, which
-// keeps them in order: back-pressure, not loss.
-constexpr size_t RX_QUEUE = 512;
 
 constexpr u16 DHCP_SERVER_PORT = 67;
 constexpr u16 DHCP_CLIENT_PORT = 68;
@@ -73,7 +70,7 @@ void CEXIETHERNET::LinkTickCallback(Core::System& system, u64, s64)
     return;
   auto* eth = static_cast<CEXIETHERNET*>(device);
   if (eth->m_link_interface)
-    eth->m_link_interface->Tick();
+    eth->m_link_interface->Deliver();
 }
 
 CEXIETHERNET::LinkNetworkInterface::LinkNetworkInterface(CEXIETHERNET* eth_ref)
@@ -103,12 +100,6 @@ bool CEXIETHERNET::LinkNetworkInterface::Activate()
   const u64 ticks_per_second = m_eth_ref->m_system.GetSystemTimers().GetTicksPerSecond();
   if (!ticks_per_second)
     return false;
-  m_transport = Host_CreateEthernetLinkTransport(ticks_per_second);
-  if (!m_transport)
-  {
-    WARN_LOG_FMT(SP1, "BBA link: the frontend has no link bus; the adapter has nothing plugged in");
-    return false;
-  }
 
   u64 ahead_us = 1000;
   if (const char* env = std::getenv("DOLPHIN_ETH_AHEAD_US"))
@@ -117,24 +108,23 @@ bool CEXIETHERNET::LinkNetworkInterface::Activate()
     if (v > 0)
     {
       ahead_us = static_cast<u64>(v);
-      WARN_LOG_FMT(SP1, "BBA link: promise {} us, stretch {} us (DOLPHIN_ETH_AHEAD_US)", v, v / 2);
+      WARN_LOG_FMT(SP1, "BBA link: promise {} us, meeting every {} us (DOLPHIN_ETH_AHEAD_US)", v,
+                   v / 2);
     }
   }
-  m_ahead = ticks_per_second * ahead_us / 1000000;
-  m_grain = std::max<u64>(m_ahead / 2, 1);
-  m_grain_alone = ticks_per_second / 60;
-  m_gap = ticks_per_second / 4;
-  m_have_raw = false;
-  m_safe = m_next_rv = m_last_stamp = 0;
-  m_peers = 0;
-  m_rx.clear();
+  const u64 lead = std::max<u64>(ticks_per_second * ahead_us / 1000000, 1);
+  m_transport = Host_CreateEthernetLinkTransport(lead, std::max<u64>(lead / 2, 1),
+                                                 [this] { Deliver(); });
+  if (!m_transport)
+  {
+    WARN_LOG_FMT(SP1, "BBA link: the frontend has no link bus; the adapter has nothing plugged in");
+    return false;
+  }
 
+  m_peers = 0;
+  m_dhcp.clear();
   WARN_LOG_FMT(SP1, "BBA link: on the cable as {}, DHCP offers 10.{}.{}.{}/8",
                Common::MacAddressToString(m_mac), m_mac[3], m_mac[4], m_mac[5]);
-
-  // Meet the cable at once: the others are held where this console joined until
-  // it says where it stands.
-  Schedule();
   return true;
 }
 
@@ -143,9 +133,8 @@ void CEXIETHERNET::LinkNetworkInterface::Deactivate()
   if (!m_transport)
     return;
   WARN_LOG_FMT(SP1, "BBA link: off the cable ({} frames sent, {} received)", m_sent, m_received);
-  // Leaving the bus; the event finds no transport and stops rescheduling.
   m_transport.reset();
-  m_rx.clear();
+  m_dhcp.clear();
   m_peers = 0;
 }
 
@@ -169,40 +158,32 @@ void CEXIETHERNET::LinkNetworkInterface::RecvStop()
   m_recv_enabled = false;
 }
 
-u64 CEXIETHERNET::LinkNetworkInterface::Now()
-{
-  const u64 raw = m_eth_ref->m_system.GetCoreTiming().GetTicks();
-  if (!m_have_raw)
-  {
-    m_have_raw = true;
-    m_last_raw = raw;
-    return m_now;
-  }
-  if (raw > m_last_raw && raw - m_last_raw <= m_gap)
-    m_now += raw - m_last_raw;
-  m_last_raw = raw;
-  return m_now;
-}
-
 bool CEXIETHERNET::LinkNetworkInterface::SendFrame(const u8* frame, u32 size)
 {
-  if (!AnswerDHCP(frame, size) && m_transport && m_peers >= 2 && size >= 14 && size <= FRAME_MAX)
+  if (!AnswerDHCP(frame, size) && m_transport && size >= 14 && size <= FRAME_MAX)
   {
-    // Stamped no earlier than the promise last made, which is what lets the
-    // other consoles run up to it without asking.
-    u64 tick = std::max({Now(), m_safe, m_last_stamp});
-    m_last_stamp = tick;
-
-    u8 buf[FRAME_MAX];
-    std::memcpy(buf, frame, size);
-    size_t len = size;
-    if (len < FRAME_MIN)
+    const unsigned peers = m_transport->Peers();
+    if (peers != m_peers)
     {
-      std::memset(buf + len, 0, FRAME_MIN - len);
-      len = FRAME_MIN;
+      WARN_LOG_FMT(SP1, "BBA link: the cable now joins {} console(s){}", peers ? peers : 1,
+                   peers >= 2 ? "" : " -- nothing on the other end");
+      m_peers = peers;
     }
-    m_transport->Send(buf, len, tick);
-    ++m_sent;
+    if (peers >= 2)
+    {
+      u8 buf[FRAME_MAX];
+      std::memcpy(buf, frame, size);
+      size_t len = size;
+      if (len < FRAME_MIN)
+      {
+        std::memset(buf + len, 0, FRAME_MIN - len);
+        len = FRAME_MIN;
+      }
+      // Raised to the promise by the bus, which is what lets the other consoles
+      // run up to it without asking.
+      m_transport->Send(buf, len, m_eth_ref->m_system.GetCoreTiming().GetTicks());
+      ++m_sent;
+    }
   }
 
   // On a hub the frame has left once it is on the wire, whoever hears it.
@@ -268,99 +249,43 @@ bool CEXIETHERNET::LinkNetworkInterface::AnswerDHCP(const u8* frame, u32 size)
   reply.AddOption(255, {});
 
   const Common::UDPPacket response(m_mac, router_mac, from, to, reply.Build());
-  Frame f;
-  f.tick = Now();
-  f.data = response.Build();
-  const auto at = std::upper_bound(m_rx.begin(), m_rx.end(), f.tick,
-                                   [](u64 t, const Frame& e) { return t < e.tick; });
-  m_rx.insert(at, std::move(f));
-  Schedule();
+  m_dhcp.push_back(response.Build());
+  if (s_et_link_tick)
+    m_eth_ref->m_system.GetCoreTiming().ScheduleEvent(0, s_et_link_tick);
   return true;
 }
 
-void CEXIETHERNET::LinkNetworkInterface::Tick()
+void CEXIETHERNET::LinkNetworkInterface::Hand(const u8* frame, size_t len)
 {
-  if (!m_transport)
+  // A receiver that is switched off hears nothing, as on the hardware.
+  if (!m_recv_enabled)
     return;
-  const u64 now = Now();
-  if (now >= m_next_rv)
-    Rendezvous(now);
-  Deliver();
-  Schedule();
-}
-
-void CEXIETHERNET::LinkNetworkInterface::Rendezvous(u64 now)
-{
-  const bool linked = m_peers >= 2;
-  const u64 grain = linked ? m_grain : m_grain_alone;
-  const u64 ahead = linked ? m_ahead : m_grain_alone;
-
-  // Published before anything is read: a console parked on this one's promise
-  // cannot move until it has been told the promise moved. Blocks, on the CPU
-  // thread, until the others have promised far enough -- as the GBA cable does.
-  m_safe = std::max(m_safe, now + ahead);
-  m_transport->Advance(now, m_safe, now + grain);
-
-  const unsigned peers = m_transport->Peers();
-  if (peers != m_peers)
-  {
-    WARN_LOG_FMT(SP1, "BBA link: the cable now joins {} console(s){}", peers ? peers : 1,
-                 peers >= 2 ? "" : " -- nothing on the other end");
-  }
-  m_peers = peers;
-  Drain();
-  m_next_rv = now + grain;
-}
-
-void CEXIETHERNET::LinkNetworkInterface::Drain()
-{
-  u8 buf[FRAME_MAX];
-  while (m_rx.size() < RX_QUEUE)
-  {
-    size_t len = sizeof(buf);
-    u64 tick = 0;
-    if (!m_transport->Receive(buf, &len, &tick))
-      break;
-    if (len < 14)
-      continue;
-    Frame f;
-    f.tick = tick;
-    f.data.assign(buf, buf + len);
-    const auto at = std::upper_bound(m_rx.begin(), m_rx.end(), tick,
-                                     [](u64 t, const Frame& e) { return t < e.tick; });
-    m_rx.insert(at, std::move(f));
-  }
+  const u32 size = static_cast<u32>(std::min<size_t>(len, BBA_RECV_SIZE));
+  std::memcpy(m_eth_ref->mRecvBuffer.get(), frame, size);
+  m_eth_ref->mRecvBufferLength = size;
+  m_eth_ref->RecvHandlePacket();
+  ++m_received;
 }
 
 void CEXIETHERNET::LinkNetworkInterface::Deliver()
 {
-  const u64 now = Now();
-  while (!m_rx.empty() && m_rx.front().tick <= now)
+  while (!m_dhcp.empty())
   {
-    Frame f = std::move(m_rx.front());
-    m_rx.pop_front();
-    // A receiver that is switched off hears nothing, as on the hardware.
-    if (!m_recv_enabled)
-      continue;
-    const u32 len = static_cast<u32>(std::min<size_t>(f.data.size(), BBA_RECV_SIZE));
-    std::memcpy(m_eth_ref->mRecvBuffer.get(), f.data.data(), len);
-    m_eth_ref->mRecvBufferLength = len;
-    m_eth_ref->RecvHandlePacket();
-    ++m_received;
+    const std::vector<u8> frame = std::move(m_dhcp.front());
+    m_dhcp.pop_front();
+    Hand(frame.data(), frame.size());
   }
-}
-
-void CEXIETHERNET::LinkNetworkInterface::Schedule()
-{
-  if (!m_transport || !s_et_link_tick)
+  if (!m_transport)
     return;
-  const u64 now = Now();
-  u64 next = m_next_rv;
-  if (!m_rx.empty())
-    next = std::min(next, m_rx.front().tick);
-  const s64 delta = next > now ? static_cast<s64>(next - now) : 0;
-  auto& core_timing = m_eth_ref->m_system.GetCoreTiming();
-  core_timing.RemoveEvent(s_et_link_tick);
-  core_timing.ScheduleEvent(delta, s_et_link_tick);
+
+  const u64 now = m_eth_ref->m_system.GetCoreTiming().GetTicks();
+  u8 buf[FRAME_MAX];
+  size_t len = sizeof(buf);
+  while (m_transport->Receive(buf, &len, now))
+  {
+    if (len >= 14)
+      Hand(buf, len);
+    len = sizeof(buf);
+  }
 }
 }  // namespace ExpansionInterface

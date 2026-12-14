@@ -543,47 +543,23 @@ private:
     void RecvStart() override;
     void RecvStop() override;
 
-    // The paced event: meet the other consoles when it is time to, then hand
-    // the adapter every frame that has landed.
-    void Tick();
+    // Hands the adapter every frame that has landed: from the cable at its
+    // landing tick, and the answers to its own DHCP requests.
+    void Deliver();
 
     const Common::MACAddress& MAC() const { return m_mac; }
 
   private:
-    struct Frame
-    {
-      u64 tick;
-      std::vector<u8> data;
-    };
-
-    u64 Now();
-    void Rendezvous(u64 now);
-    void Drain();
-    void Deliver();
-    void Schedule();
+    void Hand(const u8* frame, size_t len);
     bool AnswerDHCP(const u8* frame, u32 size);
 
     std::unique_ptr<EthernetLinkTransport> m_transport;
     Common::MACAddress m_mac{};
     bool m_recv_enabled = false;
-
-    // The cable's clock: CoreTiming's, accumulated so that a savestate moving
-    // it backwards, or a long way forwards, is not taken as time passing.
-    u64 m_now = 0;
-    u64 m_last_raw = 0;
-    bool m_have_raw = false;
-
-    u64 m_ahead = 0;
-    u64 m_grain = 0;
-    u64 m_grain_alone = 0;
-    u64 m_gap = 0;
-
-    u64 m_safe = 0;
-    u64 m_next_rv = 0;
-    u64 m_last_stamp = 0;
     unsigned m_peers = 0;
 
-    std::deque<Frame> m_rx;
+    // DHCP answers, handed over by the next event.
+    std::deque<std::vector<u8>> m_dhcp;
     u64 m_sent = 0;
     u64 m_received = 0;
   };
