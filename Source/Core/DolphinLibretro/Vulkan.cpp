@@ -22,7 +22,6 @@
   LIBRETRO_VK_WARP_FUNC(vkDestroyInstance);                                                        \
   LIBRETRO_VK_WARP_FUNC(vkCreateDevice);                                                           \
   LIBRETRO_VK_WARP_FUNC(vkDestroyDevice);                                                          \
-  LIBRETRO_VK_WARP_FUNC(vkGetPhysicalDeviceSurfaceCapabilitiesKHR);                                \
   LIBRETRO_VK_WARP_FUNC(vkDestroySurfaceKHR);                                                      \
   LIBRETRO_VK_WARP_FUNC(vkCreateSwapchainKHR);                                                     \
   LIBRETRO_VK_WARP_FUNC(vkGetSwapchainImagesKHR);                                                  \
@@ -34,6 +33,15 @@
   LIBRETRO_VK_WARP_FUNC(vkCmdPipelineBarrier);                                                     \
   LIBRETRO_VK_WARP_FUNC(vkCreateRenderPass)
 
+// Surface queries, answered here for the stand-in surface: handed out even when
+// the frontend's instance has no surface extension, with the driver's function,
+// if any, kept for a real surface.
+#define LIBRETRO_VK_SURFACE_LIST()                                                                 \
+  LIBRETRO_VK_WARP_FUNC(vkGetPhysicalDeviceSurfaceCapabilitiesKHR);                                \
+  LIBRETRO_VK_WARP_FUNC(vkGetPhysicalDeviceSurfaceSupportKHR);                                     \
+  LIBRETRO_VK_WARP_FUNC(vkGetPhysicalDeviceSurfaceFormatsKHR);                                     \
+  LIBRETRO_VK_WARP_FUNC(vkGetPhysicalDeviceSurfacePresentModesKHR)
+
 #define LIBRETRO_VK_WARP_FUNC(x)                                                                   \
   extern PFN_##x x;                                                                                \
   static PFN_##x x##_org
@@ -41,6 +49,7 @@
 LIBRETRO_VK_WARP_FUNC(vkGetInstanceProcAddr);
 LIBRETRO_VK_WARP_FUNC(vkGetDeviceProcAddr);
 LIBRETRO_VK_WARP_LIST();
+LIBRETRO_VK_SURFACE_LIST();
 
 extern PFN_vkCreateInstance vkCreateInstance;
 extern PFN_vkGetPhysicalDeviceMemoryProperties vkGetPhysicalDeviceMemoryProperties;
@@ -178,6 +187,14 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice physicalDe
     if (!seen.insert(name).second)
       continue;
 
+    // Exclusive fullscreen needs a real swap chain, which a frontend that gave no
+    // surface does not have.
+    if (initInfo.surface == VK_NULL_HANDLE &&
+        !std::strcmp(name, VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME))
+    {
+      continue;
+    }
+
     if (avail.find(name) != avail.end())
     {
       filtered_exts.push_back(name);
@@ -213,11 +230,68 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice physicalDe
   return vkCreateDevice_org(physicalDevice, &info, pAllocator, pDevice);
 }
 
+// The surface Dolphin is given when the frontend gave none, as a frontend with no
+// window does. Dolphin presents only through a swap chain, which needs a surface,
+// and the swap chain here is the frontend's images: the surface is never shown,
+// so the queries about it are answered here and never reach the driver.
+static const VkSurfaceKHR STAND_IN_SURFACE = reinterpret_cast<VkSurfaceKHR>(uintptr_t{0xD01F});
+
+VkSurfaceKHR GetPresentSurface()
+{
+  return initInfo.surface != VK_NULL_HANDLE ? initInfo.surface : STAND_IN_SURFACE;
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL
 vkCreateLibretroSurfaceKHR(VkInstance instance, const void* pCreateInfo,
                            const VkAllocationCallbacks* pAllocator, VkSurfaceKHR* pSurface)
 {
-  *pSurface = initInfo.surface;
+  *pSurface = initInfo.surface != VK_NULL_HANDLE ? initInfo.surface : STAND_IN_SURFACE;
+  return VK_SUCCESS;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL
+vkGetPhysicalDeviceSurfaceSupportKHR(VkPhysicalDevice physicalDevice, uint32_t queueFamilyIndex,
+                                     VkSurfaceKHR surface, VkBool32* pSupported)
+{
+  if (surface != STAND_IN_SURFACE && !vkGetPhysicalDeviceSurfaceSupportKHR_org)
+    return VK_ERROR_EXTENSION_NOT_PRESENT;
+  if (surface != STAND_IN_SURFACE)
+    return vkGetPhysicalDeviceSurfaceSupportKHR_org(physicalDevice, queueFamilyIndex, surface,
+                                                    pSupported);
+  // Only the family of the frontend's queue, the one queue the device was made with.
+  *pSupported = (!vulkan || queueFamilyIndex == vulkan->queue_index) ? VK_TRUE : VK_FALSE;
+  return VK_SUCCESS;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL
+vkGetPhysicalDeviceSurfaceFormatsKHR(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface,
+                                     uint32_t* pSurfaceFormatCount,
+                                     VkSurfaceFormatKHR* pSurfaceFormats)
+{
+  if (surface != STAND_IN_SURFACE && !vkGetPhysicalDeviceSurfaceFormatsKHR_org)
+    return VK_ERROR_EXTENSION_NOT_PRESENT;
+  if (surface != STAND_IN_SURFACE)
+    return vkGetPhysicalDeviceSurfaceFormatsKHR_org(physicalDevice, surface, pSurfaceFormatCount,
+                                                    pSurfaceFormats);
+  if (pSurfaceFormats && *pSurfaceFormatCount >= 1)
+    pSurfaceFormats[0] = {VK_FORMAT_R8G8B8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
+  *pSurfaceFormatCount = 1;
+  return VK_SUCCESS;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL
+vkGetPhysicalDeviceSurfacePresentModesKHR(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface,
+                                          uint32_t* pPresentModeCount,
+                                          VkPresentModeKHR* pPresentModes)
+{
+  if (surface != STAND_IN_SURFACE && !vkGetPhysicalDeviceSurfacePresentModesKHR_org)
+    return VK_ERROR_EXTENSION_NOT_PRESENT;
+  if (surface != STAND_IN_SURFACE)
+    return vkGetPhysicalDeviceSurfacePresentModesKHR_org(physicalDevice, surface,
+                                                         pPresentModeCount, pPresentModes);
+  if (pPresentModes && *pPresentModeCount >= 1)
+    pPresentModes[0] = VK_PRESENT_MODE_FIFO_KHR;
+  *pPresentModeCount = 1;
   return VK_SUCCESS;
 }
 
@@ -225,6 +299,25 @@ static VKAPI_ATTR VkResult VKAPI_CALL
 vkGetPhysicalDeviceSurfaceCapabilitiesKHR(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface,
                                           VkSurfaceCapabilitiesKHR* pSurfaceCapabilities)
 {
+  if (surface == STAND_IN_SURFACE)
+  {
+    *pSurfaceCapabilities = {};
+    pSurfaceCapabilities->minImageCount = 1;
+    pSurfaceCapabilities->maxImageCount = VULKAN_MAX_SWAPCHAIN_IMAGES;
+    pSurfaceCapabilities->currentExtent = {initInfo.width, initInfo.height};
+    pSurfaceCapabilities->minImageExtent = {1, 1};
+    pSurfaceCapabilities->maxImageExtent = {16384, 16384};
+    pSurfaceCapabilities->maxImageArrayLayers = 1;
+    pSurfaceCapabilities->supportedTransforms = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    pSurfaceCapabilities->currentTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    pSurfaceCapabilities->supportedCompositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    pSurfaceCapabilities->supportedUsageFlags = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                                                VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                                VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    return VK_SUCCESS;
+  }
+  if (!vkGetPhysicalDeviceSurfaceCapabilitiesKHR_org)
+    return VK_ERROR_EXTENSION_NOT_PRESENT;
   VkResult res =
       vkGetPhysicalDeviceSurfaceCapabilitiesKHR_org(physicalDevice, surface, pSurfaceCapabilities);
   if (res == VK_SUCCESS)
@@ -538,6 +631,23 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkCreateRenderPass(VkDevice device,
     }                                                                                              \
   } while (0)
 
+// The swap chain is the frontend's images, so these never reach the driver, and
+// are handed out even by a device made without VK_KHR_swapchain.
+#define LIBRETRO_VK_OWN_LIST()                                                                     \
+  LIBRETRO_VK_OWN(vkCreateSwapchainKHR);                                                           \
+  LIBRETRO_VK_OWN(vkGetSwapchainImagesKHR);                                                        \
+  LIBRETRO_VK_OWN(vkAcquireNextImageKHR);                                                          \
+  LIBRETRO_VK_OWN(vkQueuePresentKHR);                                                              \
+  LIBRETRO_VK_OWN(vkDestroySwapchainKHR);                                                          \
+  LIBRETRO_VK_OWN(vkDestroySurfaceKHR)
+
+#define LIBRETRO_VK_OWN(x)                                                                         \
+  do                                                                                               \
+  {                                                                                                \
+    if (!strcmp(pName, #x))                                                                        \
+      return (PFN_vkVoidFunction)Libretro::Video::Vk::x;                                           \
+  } while (0)
+
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance,
                                                                       const char* pName)
 {
@@ -547,8 +657,10 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance
   {
     return (PFN_vkVoidFunction)vkCreateLibretroSurfaceKHR;
   }
+  LIBRETRO_VK_OWN_LIST();
 
   PFN_vkVoidFunction fptr = vkGetInstanceProcAddr_org(instance, pName);
+  LIBRETRO_VK_SURFACE_LIST();
   if (!fptr)
     return fptr;
 
@@ -560,6 +672,7 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device,
                                                                     const char* pName)
 {
+  LIBRETRO_VK_OWN_LIST();
   PFN_vkVoidFunction fptr = vkGetDeviceProcAddr_org(device, pName);
   if (!fptr)
     return fptr;

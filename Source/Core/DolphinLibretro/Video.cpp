@@ -501,9 +501,9 @@ bool Video_InitializeBackend()
 
     // Create swap chain. This has to be done early so that the target size is correct for auto-scale.
     std::unique_ptr<Vulkan::SwapChain> swap_chain;
-    if (surface != VK_NULL_HANDLE)
     {
-      swap_chain = Vulkan::SwapChain::Create(wsi, surface, g_ActiveConfig.bVSyncActive);
+      swap_chain = Vulkan::SwapChain::Create(wsi, Libretro::Video::Vk::GetPresentSurface(),
+                                             g_ActiveConfig.bVSyncActive);
       if (!swap_chain)
       {
         PanicAlertFmt("Failed to create Vulkan swap chain.");
@@ -514,7 +514,7 @@ bool Video_InitializeBackend()
     // Create command buffers. We do this separately because the other classes depend on it.
     Vulkan::g_command_buffer_mgr = std::make_unique<Vulkan::CommandBufferManager>(g_Config.bBackendMultithreading);
     size_t swapchain_image_count =
-        surface != VK_NULL_HANDLE ? swap_chain->GetSwapChainImageCount() : 0;
+        swap_chain ? swap_chain->GetSwapChainImageCount() : 0;
     if (!Vulkan::g_command_buffer_mgr->Initialize(swapchain_image_count))
     {
       PanicAlertFmt("Failed to create Vulkan command buffers");

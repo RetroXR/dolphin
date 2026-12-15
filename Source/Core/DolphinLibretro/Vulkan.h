@@ -15,6 +15,9 @@ void SetHWRenderInterface(retro_hw_render_interface* hw_render_interface);
 void Shutdown();
 void WaitForPresentation();
 VkSurfaceKHR GetSurface();
+// The frontend's surface, or a stand-in when it gave none: Dolphin presents only
+// through a swap chain, and the one here is the frontend's images.
+VkSurfaceKHR GetPresentSurface();
 }  // namespace Vk
 }  // namespace Video
 }  // namespace Libretro
