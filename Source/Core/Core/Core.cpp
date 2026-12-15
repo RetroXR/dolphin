@@ -971,9 +971,15 @@ void RunOnCPUThread(Core::System& system, Common::MoveOnlyFunction<void()> funct
   // If we're waiting for completion, block until the event fires.
   if (wait_for_completion)
   {
-    // Periodically yield to the UI thread, so we don't deadlock.
+    // Periodically yield to the UI thread, so we don't deadlock, and wake the
+    // CPU thread again: a stepping CPU thread drops the state lock inside its
+    // wait's predicate, and the wake RestoreStateAndUnlock sent then is lost,
+    // leaving the job queued for good.
     while (!cpu_thread_job_finished.WaitFor(std::chrono::milliseconds(10)))
+    {
       Host_YieldToUI();
+      system.GetCPU().WakeForJobs();
+    }
   }
 #endif
 }

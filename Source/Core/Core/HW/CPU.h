@@ -106,6 +106,10 @@ public:
   // Adds a job to be executed during on the CPU thread. This should be combined with
   // PauseAndLock(), as while the CPU is in the run loop, it won't execute the function.
   void AddCPUThreadJob(Common::MoveOnlyFunction<void()> function);
+#ifdef __LIBRETRO__
+  // Wakes the CPU thread to run the jobs queued for it.
+  void WakeForJobs();
+#endif
 
 #ifdef __LIBRETRO__
   bool HasCPURunStateBeenReached() const

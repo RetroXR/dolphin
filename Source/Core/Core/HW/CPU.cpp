@@ -436,6 +436,14 @@ void CPUManager::RestoreStateAndUnlock(const bool unpause_on_unlock)
   m_stepping_lock.unlock();
 }
 
+#ifdef __LIBRETRO__
+void CPUManager::WakeForJobs()
+{
+  std::lock_guard state_lock(m_state_change_lock);
+  m_state_cpu_cvar.notify_one();
+}
+#endif
+
 void CPUManager::AddCPUThreadJob(Common::MoveOnlyFunction<void()> function)
 {
   std::unique_lock state_lock(m_state_change_lock);
