@@ -1,0 +1,38 @@
+# Mario Kart: Double Dash!! (USA) with a GBA (RetroXR mGBA, BIOS, no cartridge) on
+# controller port 1: the game probes its controller ports over the SI.
+compare-fresh VA
+calendar 1798761600 0
+system sys
+console 0 core=dolphin rom=mkdd render=vulkan stack=16777216 warm=1
+option 0 dolphin_renderer Hardware
+option 0 dolphin_main_cpu_thread always
+option 0 dolphin_osd_enabled disabled
+option 0 dolphin_cheats_import disabled
+option 0 dolphin_cheats_enabled disabled
+option 0 dolphin_cpu_core 1
+option 0 dolphin_fastmem enabled
+option 0 dolphin_fastmem_arena enabled
+option 0 dolphin_dsp_hle enabled
+option 0 dolphin_call_back_audio_method 1
+option 0 dolphin_emulation_speed 0.0
+option 0 dolphin_precision_frame_timing disabled
+option 0 dolphin_shader_compilation_mode 0
+option 0 dolphin_wait_for_shaders disabled
+option 0 dolphin_efb_scale 1
+option 0 dolphin_crop_overscan disabled
+option 0 dolphin_skip_gc_bios enabled
+option 0 dolphin_log_host_gpu_enabled disabled
+console 1 core=mgba
+option 1 mgba_link_cable ON
+option 1 mgba_use_bios ON
+option 1 mgba_skip_bios OFF
+device 0 0 1792
+0 cable 0:0 1:1
+300 checkpoint boot
+600 save mid
+600 checkpoint saved
+800 uncable 0:0
+900 cable 0:0 1:1
+1000 reset 0
+1100 checkpoint late
+1200 end
