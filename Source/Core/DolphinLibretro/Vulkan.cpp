@@ -190,7 +190,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice physicalDe
     // Exclusive fullscreen needs a real swap chain, which a frontend that gave no
     // surface does not have.
     if (initInfo.surface == VK_NULL_HANDLE &&
-        !std::strcmp(name, VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME))
+        !std::strcmp(name, "VK_EXT_full_screen_exclusive"))
     {
       continue;
     }
