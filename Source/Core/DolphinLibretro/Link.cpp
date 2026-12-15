@@ -17,6 +17,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
@@ -56,6 +58,8 @@ struct Slot
   // Set by the device.
   bool wanted = false;
   u64 lead = 1;
+  // If set, the lead at each advance, from where the console stands; else `lead`.
+  std::function<u64(u64)> lead_at;
   u64 grain = 1;
   std::function<void()> on_landing;
 
@@ -112,6 +116,11 @@ std::condition_variable s_handover_cv;
 const std::function<void()>* s_job = nullptr;
 bool s_job_done = false;
 bool s_shutdown = false;
+// Lock-free mirrors of a posted job and its completion, for the spin above.
+std::atomic<bool> s_job_posted{false};
+std::atomic<bool> s_job_finished{false};
+// Advances the CPU thread handed over, for the log at unload.
+u64 s_handovers = 0;
 
 const char* Protocol(unsigned port)
 {
@@ -133,12 +142,23 @@ void Handover(const std::function<void()>& job)
   std::unique_lock lock(s_handover_mutex);
   if (s_shutdown)
     return;
+  ++s_handovers;
   s_job = &job;
   s_job_done = false;
+  s_job_posted.store(true, std::memory_order_release);
   lock.unlock();
   system.GetFifo().WakeGpuLoop();
+  // Most advances come back within microseconds: wait for that without sleeping,
+  // which a wake through the condition variable would cost twice over.
+  const auto spin_until = std::chrono::steady_clock::now() + std::chrono::microseconds(200);
+  while (!s_job_finished.load(std::memory_order_acquire) &&
+         std::chrono::steady_clock::now() < spin_until)
+  {
+  }
   lock.lock();
   s_handover_cv.wait(lock, [] { return s_job_done || s_shutdown; });
+  s_job_posted.store(false, std::memory_order_relaxed);
+  s_job_finished.store(false, std::memory_order_relaxed);
   s_job = nullptr;
 }
 
@@ -174,9 +194,12 @@ void AdvanceAll(u64 local, u64 end)
       if (!slot.attached)
         continue;
       SendQueued(slot);
-      slot.safe = std::max(slot.safe, local + slot.lead);
+      const u64 lead = slot.lead_at ? std::max<u64>(slot.lead_at(local), 1) : slot.lead;
+      slot.safe = std::max(slot.safe, local + lead);
+      // A longer lead asks for longer runs between meetings too.
+      const u64 grain = std::max(slot.grain, lead / 2);
       if (slot.peers >= 2)
-        request = std::min({request, slot.safe, local + slot.grain});
+        request = std::min({request, slot.safe, local + grain});
     }
 
     for (unsigned port = 0; port < PORT_COUNT; ++port)
@@ -465,6 +488,23 @@ bool Open(unsigned port, u64 lead, u64 grain, std::function<void()> on_landing)
   return true;
 }
 
+void SetLeadFunction(unsigned port, std::function<u64(u64)> lead_at)
+{
+  if (port >= PORT_COUNT)
+    return;
+  std::lock_guard lock(s_mutex);
+  s_slots[port].lead_at = std::move(lead_at);
+}
+
+u64 Promise(unsigned port)
+{
+  if (port >= PORT_COUNT)
+    return 0;
+  std::lock_guard lock(s_mutex);
+  const Slot& slot = s_slots[port];
+  return slot.wanted && slot.attached && slot.peers >= 2 ? slot.safe : 0;
+}
+
 void Close(unsigned port)
 {
   if (port >= PORT_COUNT)
@@ -473,6 +513,7 @@ void Close(unsigned port)
   Slot& slot = s_slots[port];
   slot.wanted = false;
   slot.on_landing = nullptr;
+  slot.lead_at = nullptr;
   slot.inbox.clear();
   slot.outbox.clear();
 }
@@ -649,7 +690,10 @@ void Shutdown()
       if (slot.attached)
         s_link.detach(slot.handle);
     }
+    if (s_handovers)
+      INFO_LOG_FMT(CORE, "Link: {} hand-overs from the CPU thread", s_handovers);
   }
+  s_handovers = 0;
   ResetSlots();
   Core::SetFrameEndByTime(false);
   s_have_bus = false;
@@ -659,6 +703,9 @@ void Shutdown()
 
 void Service()
 {
+  // Every turn of the GPU loop asks; most find nothing posted.
+  if (!s_job_posted.load(std::memory_order_acquire))
+    return;
   const std::function<void()>* job;
   {
     std::lock_guard lock(s_handover_mutex);
@@ -671,6 +718,7 @@ void Service()
     std::lock_guard lock(s_handover_mutex);
     s_job_done = true;
   }
+  s_job_finished.store(true, std::memory_order_release);
   s_handover_cv.notify_all();
 }
 

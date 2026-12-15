@@ -432,6 +432,13 @@ bool retro_load_game(const struct retro_game_info* game)
       dual_core = false;
     }
     Config::SetBase(Config::MAIN_CPU_THREAD, dual_core);
+    // Dual core on a bus, which runs the same everywhere: the deterministic GPU
+    // thread, as netplay has it, so its timing never reaches the CPU.
+    if (dual_core && Libretro::Link::Probe())
+    {
+      INFO_LOG_FMT(BOOT, "Dual core on a link bus: GPU determinism on");
+      Core::SetForceDeterminism(true);
+    }
   }
 
   Config::SetBase(Config::MAIN_ENABLE_CHEATS,

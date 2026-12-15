@@ -43,6 +43,14 @@ u64 TicksPerSecond();
 // needs. The port joins the bus at the next frame edge.
 bool Open(unsigned port, u64 lead, u64 grain, std::function<void()> on_landing);
 void Close(unsigned port);
+// The device's lead at each advance, from where the console stands, in place of
+// the fixed one Open gave. Called on the thread making the advance, which the
+// device's thread waits on; it must not call into Link. The promise is never
+// lowered whatever it returns.
+void SetLeadFunction(unsigned port, std::function<u64(u64 local)> lead_at);
+// The promise the port last published: it sends nothing stamped before it. 0
+// when the port is cabled to nothing.
+u64 Promise(unsigned port);
 // Ports on the bus, this one included; 0 when it is cabled to nothing.
 unsigned Peers(unsigned port);
 // Queued, and sent at the next meeting; a tick below the promise is raised to it.
