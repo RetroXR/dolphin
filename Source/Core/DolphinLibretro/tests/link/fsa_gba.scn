@@ -1,0 +1,83 @@
+# The Legend of Zelda: Four Swords Adventures (USA) in Dolphin with a Game Boy
+# Advance cabled to each of its four controller ports (gba-joy): consoles 1-4,
+# RetroXR's mGBA with no cartridge, from the BIOS. FSA sends its client to all
+# four over the JOY bus, and each GBA is then its player's controller. Player 1
+# starts a four-player Hyrulean Adventure on a new file. RetroArch's
+# proofs/gc/fsa_gba_gl.scn, its inputs, and Dolphin drawing with Vulkan.
+#
+# The Sys folder bound as sys holds dolphin-emu/Sys with EnableCustomRTC = True
+# and CustomRTCValue = 946684800 in the [Core] section of GameSettings/G4S.ini,
+# and gba_bios.bin.
+compare-fresh VA
+# mGBA's clock: 2027-01-01 00:00 UTC
+calendar 1798761600 0
+system sys
+console 0 core=dolphin rom=disc render=vulkan stack=16777216 warm=1
+option 0 dolphin_renderer Hardware
+option 0 dolphin_main_cpu_thread disabled
+option 0 dolphin_osd_enabled disabled
+option 0 dolphin_cheats_import disabled
+option 0 dolphin_cheats_enabled disabled
+option 0 dolphin_cpu_core 1
+option 0 dolphin_fastmem enabled
+option 0 dolphin_fastmem_arena enabled
+option 0 dolphin_dsp_hle enabled
+option 0 dolphin_call_back_audio_method 0
+option 0 dolphin_emulation_speed 0.0
+option 0 dolphin_precision_frame_timing disabled
+option 0 dolphin_shader_compilation_mode 0
+option 0 dolphin_wait_for_shaders disabled
+option 0 dolphin_efb_scale 1
+option 0 dolphin_crop_overscan disabled
+option 0 dolphin_skip_gc_bios enabled
+option 0 dolphin_log_host_gpu_enabled disabled
+console 1 core=mgba
+console 2 core=mgba
+console 3 core=mgba
+console 4 core=mgba
+option 1 mgba_link_cable ON
+option 1 mgba_use_bios ON
+option 1 mgba_skip_bios OFF
+option 2 mgba_link_cable ON
+option 2 mgba_use_bios ON
+option 2 mgba_skip_bios OFF
+option 3 mgba_link_cable ON
+option 3 mgba_use_bios ON
+option 3 mgba_skip_bios OFF
+option 4 mgba_link_cable ON
+option 4 mgba_use_bios ON
+option 4 mgba_skip_bios OFF
+input 1 0 fsa_gba_c1.inp
+input 2 0 fsa_gba_c2.inp
+input 3 0 fsa_gba_c3.inp
+input 4 0 fsa_gba_c4.inp
+device 0 0 1792
+device 0 1 1792
+device 0 2 1792
+device 0 3 1792
+0 cable 0:0 1:1
+0 cable 0:1 2:1
+0 cable 0:2 3:1
+0 cable 0:3 4:1
+# Each GBA runs the client: the BIOS sets its boot mode byte, 0x020000C4, to 1
+# (JOY) when it enters a multiboot image
+900 expect 1 addr 33554628 1
+900 expect 2 addr 33554628 1
+900 expect 3 addr 33554628 1
+900 expect 4 addr 33554628 1
+900 checkpoint upload
+1200 checkpoint title
+# Four-Player Game: the GameCube's mask of linked GBAs, 0x8058541C, is 0b1111,
+# and its count of them, 0x8056545E, is 4 (7 and 3 with three GBAs)
+2600 expect 0 addr 2153272348 15
+2600 expect 0 addr 2153141342 4
+2600 checkpoint four
+# A save while the GBAs answer the GameCube's polls
+3000 save mid
+3000 checkpoint in_flight
+# Player 4's cable pulled and plugged back, then the GameCube reset
+3300 uncable 0:3
+3400 cable 0:3 4:1
+3600 reset 0
+3900 checkpoint late
+4000 end

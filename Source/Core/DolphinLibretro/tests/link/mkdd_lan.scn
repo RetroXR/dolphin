@@ -1,0 +1,79 @@
+# Mario Kart: Double Dash!! (USA) LAN mode: two Dolphins, each with a broadband
+# adapter on the link cable (dolphin_gc_sp1 15), on one hub (ethernet, a shared
+# medium). Each skips the intro, makes its save, picks LAN MODE and waits for
+# the other; both find two GameCube systems, press START, take VERSUS and race.
+# The menus read only the stick, so the D-Pad also moves it
+# (dolphin_gc_dpad_as_stick); the adapters have fixed addresses
+# 00:09:bf:4c:00:01 and :02 (dolphin_gc_sp1_link_address) so the runs repeat.
+#
+# The Sys folder bound as sys holds dolphin-emu/Sys with EnableCustomRTC = True
+# and CustomRTCValue = 946684800 in the [Core] section of GameSettings/GM4.ini.
+# The state holds bytes of the host's clock, as RetroArch's gc proofs say
+compare-fresh VA
+system sys
+console 0 core=dolphin rom=mkdd render=vulkan stack=16777216 warm=1
+option 0 dolphin_renderer Hardware
+option 0 dolphin_main_cpu_thread disabled
+option 0 dolphin_osd_enabled disabled
+option 0 dolphin_cheats_import disabled
+option 0 dolphin_cheats_enabled disabled
+option 0 dolphin_cpu_core 1
+option 0 dolphin_fastmem enabled
+option 0 dolphin_fastmem_arena enabled
+option 0 dolphin_dsp_hle enabled
+option 0 dolphin_call_back_audio_method 0
+option 0 dolphin_emulation_speed 0.0
+option 0 dolphin_precision_frame_timing disabled
+option 0 dolphin_shader_compilation_mode 0
+option 0 dolphin_wait_for_shaders disabled
+option 0 dolphin_efb_scale 1
+option 0 dolphin_crop_overscan disabled
+option 0 dolphin_skip_gc_bios enabled
+option 0 dolphin_log_host_gpu_enabled disabled
+option 0 dolphin_gc_sp1 15
+option 0 dolphin_gc_sp1_link_address 1
+option 0 dolphin_gc_dpad_as_stick enabled
+device 0 0 1
+input 0 0 mkdd_lan.inp
+console 1 core=dolphin rom=mkdd render=vulkan stack=16777216 warm=1
+option 1 dolphin_renderer Hardware
+option 1 dolphin_main_cpu_thread disabled
+option 1 dolphin_osd_enabled disabled
+option 1 dolphin_cheats_import disabled
+option 1 dolphin_cheats_enabled disabled
+option 1 dolphin_cpu_core 1
+option 1 dolphin_fastmem enabled
+option 1 dolphin_fastmem_arena enabled
+option 1 dolphin_dsp_hle enabled
+option 1 dolphin_call_back_audio_method 0
+option 1 dolphin_emulation_speed 0.0
+option 1 dolphin_precision_frame_timing disabled
+option 1 dolphin_shader_compilation_mode 0
+option 1 dolphin_wait_for_shaders disabled
+option 1 dolphin_efb_scale 1
+option 1 dolphin_crop_overscan disabled
+option 1 dolphin_skip_gc_bios enabled
+option 1 dolphin_log_host_gpu_enabled disabled
+option 1 dolphin_gc_sp1 15
+option 1 dolphin_gc_sp1_link_address 2
+option 1 dolphin_gc_dpad_as_stick enabled
+device 1 0 1
+input 1 0 mkdd_lan.inp
+# Each console's table of the others: two entries, and the other's address
+3900 expect 0 addr 2151055551 2
+3900 expect 0 addr 2151055555 76
+3900 expect 0 addr 2151055557 2
+3900 expect 1 addr 2151055551 2
+3900 expect 1 addr 2151055555 76
+3900 expect 1 addr 2151055557 1
+3900 checkpoint lobby
+7000 save mid
+# Each console's table of the others: two entries, and the other's address
+7500 expect 0 addr 2151055551 2
+7500 expect 0 addr 2151055555 76
+7500 expect 0 addr 2151055557 2
+7500 expect 1 addr 2151055551 2
+7500 expect 1 addr 2151055555 76
+7500 expect 1 addr 2151055557 1
+7500 checkpoint race
+7600 end
