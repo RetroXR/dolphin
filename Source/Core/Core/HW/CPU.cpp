@@ -3,6 +3,7 @@
 
 #include "Core/HW/CPU.h"
 
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <queue>
@@ -343,7 +344,21 @@ void CPUManager::SetStepping(bool stepping)
     if (!Core::IsCPUThread())
     {
       while (m_state_cpu_thread_active)
+      {
+#ifdef __LIBRETRO__
+        // In dual core the CPU thread hands its link calls to the thread running
+        // retro_run, which may be this one: run any it is waiting on, or neither
+        // thread moves.
+        state_lock.unlock();
+        Host_LinkService();
+        state_lock.lock();
+        if (!m_state_cpu_thread_active)
+          break;
+        m_state_cpu_idle_cvar.wait_for(state_lock, std::chrono::milliseconds(1));
+#else
         m_state_cpu_idle_cvar.wait(state_lock);
+#endif
+      }
     }
 
     RunAdjacentSystems(false);

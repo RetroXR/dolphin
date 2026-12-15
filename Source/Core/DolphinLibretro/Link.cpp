@@ -24,6 +24,7 @@
 #include <deque>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <libretro.h>
@@ -84,6 +85,8 @@ std::array<Slot, PORT_COUNT> s_slots;
 retro_link_interface s_link{};
 bool s_have_bus = false;
 bool s_probed = false;
+// The thread running retro_run: the only one a handed-over link call runs on.
+std::atomic<std::thread::id> s_run_thread{};
 u64 s_ticks_per_second = 0;
 
 std::array<std::string, PORT_COUNT> s_descs;
@@ -615,6 +618,7 @@ void FrameStart()
 {
   if (!s_have_bus)
     return;
+  s_run_thread.store(std::this_thread::get_id(), std::memory_order_relaxed);
 
   auto& system = Core::System::GetInstance();
   bool start = false;
@@ -703,8 +707,11 @@ void Shutdown()
 
 void Service()
 {
-  // Every turn of the GPU loop asks; most find nothing posted.
-  if (!s_job_posted.load(std::memory_order_acquire))
+  // Every turn of the GPU loop asks; most find nothing posted. Only the thread
+  // running retro_run runs one: a frontend may run the other consoles of the
+  // bus there.
+  if (!s_job_posted.load(std::memory_order_acquire) ||
+      std::this_thread::get_id() != s_run_thread.load(std::memory_order_relaxed))
     return;
   const std::function<void()>* job;
   {
