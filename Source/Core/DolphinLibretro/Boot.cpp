@@ -419,18 +419,12 @@ bool retro_load_game(const struct retro_game_info* game)
   // JIT cache mid-game.
   Core::SetForceDeterminism(Libretro::GetOption<bool>(core::DETERMINISM, /*def=*/false));
 
-  // dual core (true) or single core (false). Single core while the frontend
-  // hosts a link bus, unless set to always: dual core hands every link call
-  // over to the retro_run thread, which is slower.
+  // dual core (true) or single core (false). "always" is an older name for
+  // enabled.
   {
     const std::string cpu_thread =
         Libretro::GetOption<std::string>(core::MAIN_CPU_THREAD, "enabled");
-    bool dual_core = cpu_thread == "enabled" || cpu_thread == "always";
-    if (dual_core && cpu_thread != "always" && Libretro::Link::Probe())
-    {
-      INFO_LOG_FMT(BOOT, "Single core: the frontend hosts a link bus");
-      dual_core = false;
-    }
+    const bool dual_core = cpu_thread == "enabled" || cpu_thread == "always";
     Config::SetBase(Config::MAIN_CPU_THREAD, dual_core);
     // Dual core on a bus, which runs the same everywhere: the deterministic GPU
     // thread, as netplay has it, so its timing never reaches the CPU.
