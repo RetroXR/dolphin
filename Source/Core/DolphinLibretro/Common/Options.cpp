@@ -699,6 +699,38 @@ static struct retro_core_option_v2_definition option_defs[] = {
     "255" // default: None
   },
   {
+    Libretro::Options::sysconf_gc::SP1_LINK_ADDRESS,
+    "System Configuration (GC) > SP1 Link Cable Address",
+    "SP1 Link Cable Address",
+    "The Ethernet Link Cable adapter's address: random at every boot, or a fixed one, "
+    "00:09:bf:4c:00:NN, so that a session runs the same every time. Consoles on one hub "
+    "need addresses of their own.",
+    nullptr,
+    CATEGORY_GC,
+    {
+        { "random", "Random" },
+        { "1", "1" }, { "2", "2" }, { "3", "3" }, { "4", "4" },
+        { "5", "5" }, { "6", "6" }, { "7", "7" }, { "8", "8" },
+        { nullptr, nullptr }
+    },
+    "random"
+  },
+  {
+    Libretro::Options::sysconf_gc::DPAD_AS_STICK,
+    "System Configuration (GC) > D-Pad Also Moves the Stick",
+    "D-Pad Also Moves the Stick",
+    "The RetroPad's D-Pad also pushes the GameCube controller's main stick all the way, "
+    "for games whose menus read only the stick. Applies when the controller is set.",
+    nullptr,
+    CATEGORY_GC,
+    {
+        { "disabled", "Disabled" },
+        { "enabled", "Enabled" },
+        { nullptr, nullptr }
+    },
+    "disabled"
+  },
+  {
     Libretro::Options::sysconf_gc::ENABLE_GAMECUBE_MIC,
     "System Configuration (GC) > GameCube Microphone",
     "GameCube Microphone",

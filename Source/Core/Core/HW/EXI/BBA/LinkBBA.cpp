@@ -34,8 +34,10 @@
 #endif
 
 #include "Common/CommonTypes.h"
+#include "Common/Config/Config.h"
 #include "Common/Logging/Log.h"
 #include "Common/Network.h"
+#include "Core/Config/MainSettings.h"
 #include "Core/CoreTiming.h"
 #include "Core/HW/EXI/EXI.h"
 #include "Core/HW/EXI/EXI_DeviceEthernet.h"
@@ -76,11 +78,14 @@ void CEXIETHERNET::LinkTickCallback(Core::System& system, u64, s64)
 CEXIETHERNET::LinkNetworkInterface::LinkNetworkInterface(CEXIETHERNET* eth_ref)
     : NetworkInterface(eth_ref)
 {
-  // Nintendo's adapter OUI and three random bytes, made here rather than read
-  // from the shared setting (see the constructor). The first of the three is
+  // The address the frontend set for this console (libretro's Boot.cpp), else
+  // Nintendo's adapter OUI and three random bytes. The first of the three is
   // also the second byte of this console's IP, so it is never 0 or 255.
-  m_mac = Common::GenerateMacAddress(Common::MACConsumer::BBA);
-  m_mac[3] = static_cast<u8>(1 + m_mac[3] % 254);
+  const std::optional<Common::MACAddress> set =
+      Common::StringToMacAddress(Config::Get(Config::MAIN_BBA_MAC));
+  m_mac = set ? *set : Common::GenerateMacAddress(Common::MACConsumer::BBA);
+  if (!set || m_mac[3] == 0 || m_mac[3] == 255)
+    m_mac[3] = static_cast<u8>(1 + m_mac[3] % 254);
 }
 
 CEXIETHERNET::LinkNetworkInterface::~LinkNetworkInterface()

@@ -1520,10 +1520,16 @@ void retro_set_controller_port_device_gc(unsigned port, unsigned device)
   gcButtons->SetControlExpression(3, "Y");                          // Y
   gcButtons->SetControlExpression(4, "R");                          // Z
   gcButtons->SetControlExpression(5, "Start");                      // Start
-  gcMainStick->SetControlExpression(0, "`" + devAnalog + ":Y0-`");  // Up
-  gcMainStick->SetControlExpression(1, "`" + devAnalog + ":Y0+`");  // Down
-  gcMainStick->SetControlExpression(2, "`" + devAnalog + ":X0-`");  // Left
-  gcMainStick->SetControlExpression(3, "`" + devAnalog + ":X0+`");  // Right
+  // With the option on, the D-Pad also pushes the stick all the way.
+  const bool dpad_as_stick =
+      Libretro::Options::GetCached<bool>(Libretro::Options::sysconf_gc::DPAD_AS_STICK);
+  const auto with_dpad = [dpad_as_stick](const std::string& axis, const char* dpad) {
+    return dpad_as_stick ? axis + "|" + dpad : axis;
+  };
+  gcMainStick->SetControlExpression(0, with_dpad("`" + devAnalog + ":Y0-`", "Up"));     // Up
+  gcMainStick->SetControlExpression(1, with_dpad("`" + devAnalog + ":Y0+`", "Down"));   // Down
+  gcMainStick->SetControlExpression(2, with_dpad("`" + devAnalog + ":X0-`", "Left"));   // Left
+  gcMainStick->SetControlExpression(3, with_dpad("`" + devAnalog + ":X0+`", "Right"));  // Right
   gcCStick->SetControlExpression(0, "`" + devAnalog + ":Y1-`");     // Up
   gcCStick->SetControlExpression(1, "`" + devAnalog + ":Y1+`");     // Down
   gcCStick->SetControlExpression(2, "`" + devAnalog + ":X1-`");     // Left

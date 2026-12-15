@@ -511,6 +511,16 @@ bool retro_load_game(const struct retro_game_info* game)
     const auto device = static_cast<ExpansionInterface::EXIDeviceType>(device_int);
 
     Config::SetBase(Config::MAIN_SERIAL_PORT_1, device);
+
+    // A link adapter never takes the shared ini's address, which every console
+    // would read: a fixed one of its own, or none for a random one.
+    if (device == ExpansionInterface::EXIDeviceType::EthernetLink)
+    {
+      const std::string address =
+          Libretro::GetOption<std::string>(sysconf_gc::SP1_LINK_ADDRESS, "random");
+      Config::SetBase(Config::MAIN_BBA_MAC,
+                      address == "random" ? std::string() : "00:09:bf:4c:00:0" + address);
+    }
   }
 
   // SYSCONF.IPL

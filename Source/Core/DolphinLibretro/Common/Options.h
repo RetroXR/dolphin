@@ -207,6 +207,8 @@ namespace sysconf_gc {
   constexpr const char MEMCARD_B_PATH[] = "dolphin_memcard_b_path";
 
   constexpr const char SP1_DEVICE[] = "dolphin_gc_sp1";
+  constexpr const char SP1_LINK_ADDRESS[] = "dolphin_gc_sp1_link_address";
+  constexpr const char DPAD_AS_STICK[] = "dolphin_gc_dpad_as_stick";
   constexpr const char ENABLE_GAMECUBE_MIC[] = "dolphin_enable_gamecube_mic";
   constexpr const char HOTKEY_ACTIVATE_MICROPHONE[] = "dolphin_hotkey_activate_microphone";
 }
