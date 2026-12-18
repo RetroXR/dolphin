@@ -15,6 +15,7 @@
 #   Windows  dolphin_libretro.dll.zip          containing dolphin_libretro.dll
 #   Android  dolphin_libretro_android.so.zip   containing dolphin_libretro_android.so
 #   Linux    dolphin_libretro.so.zip           containing dolphin_libretro.so
+#   Linux arm64 dolphin_libretro_arm64.so.zip     containing dolphin_libretro.so
 #   macOS    dolphin_libretro_arm64.dylib.zip
 #            dolphin_libretro_x86_64.dylib.zip each containing dolphin_libretro.dylib
 #
@@ -184,8 +185,16 @@ jobs:
   # least as new as the one it was linked with. Dolphin wants GCC 12 and its
   # libstdc++, which 22.04 has as a package but not as its default compiler.
   linux:
-    name: Linux x86_64
-    runs-on: ubuntu-22.04
+    name: Linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    # arm64 on GitHub's native arm64 runner (no cross compile): the same build,
+    # published beside the x86_64 one with an _arm64 suffix. The x86_64 asset
+    # keeps its old name, which retroXR builds already out there download.
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-22.04, suffix: '' }
+          - { arch: arm64, runner: ubuntu-22.04-arm, suffix: _arm64 }
     steps:
       # Only what the core cannot take from Externals/: X11, udev (the hardware
       # database is a hard requirement once enabled) and the GL/EGL headers. No
@@ -197,6 +206,11 @@ jobs:
           sudo apt-get install -y gcc-12 g++-12 ninja-build pkg-config zip \
             libx11-dev libxi-dev libxrandr-dev libudev-dev \
             libegl1-mesa-dev libgl1-mesa-dev
+          # The arm64 runner image may not carry the x86_64 image's newer cmake.
+          if ! cmake --version | awk 'NR==1{split($3,v,"."); exit !(v[1]>3 || (v[1]==3 && v[2]>=25))}'; then
+            python3 -m pip install --user 'cmake>=3.25,<4'
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          fi
 
       - uses: actions/checkout@v6
         with:
@@ -212,7 +226,7 @@ jobs:
       - name: Configure
         run: |
           cd ${{ env.core_id }}
-          cmake -B build/linux-x86_64 \
+          cmake -B build/linux-${{ matrix.arch }} \
             -DLIBRETRO=ON \
             -DCMAKE_BUILD_TYPE=Release \
             -DUSE_SYSTEM_LIBS=OFF \
@@ -221,11 +235,11 @@ jobs:
             -G Ninja
 
       - name: Build
-        run: ninja -C ${{ env.core_id }}/build/linux-x86_64 -j$(nproc)
+        run: ninja -C ${{ env.core_id }}/build/linux-${{ matrix.arch }} -j$(nproc)
 
       - name: Package
         run: |
-          mapfile -t hits < <(find "${{ env.core_id }}/build/linux-x86_64" \
+          mapfile -t hits < <(find "${{ env.core_id }}/build/linux-${{ matrix.arch }}" \
             -name 'dolphin_libretro.so' -type f)
           if [ "${#hits[@]}" -ne 1 ]; then
             echo "expected exactly one dolphin_libretro.so, found ${#hits[@]}:"
@@ -255,7 +269,7 @@ jobs:
           # new entry here is a dependency that crept in from the runner.
           readelf -d "$lib" | grep NEEDED
           unexpected=$(readelf -d "$lib" | sed -n 's/.*NEEDED.*\[\(.*\)\]/\1/p' \
-            | grep -Ev '^(libc|libm|libdl|libpthread|librt|libstdc\+\+|libgcc_s|ld-linux-x86-64|libX11|libXi|libXrandr|libXext|libudev|libEGL|libGL|libGLX|libOpenGL)\.so' || true)
+            | grep -Ev '^(libc|libm|libdl|libpthread|librt|libstdc\+\+|libgcc_s|ld-linux-x86-64|ld-linux-aarch64|libX11|libXi|libXrandr|libXext|libudev|libEGL|libGL|libGLX|libOpenGL)\.so' || true)
           if [ -n "$unexpected" ]; then
             echo "FATAL: unexpected shared library dependencies:"
             echo "$unexpected"
@@ -274,14 +288,14 @@ jobs:
             exit 1
           fi
 
-          (cd stage && zip -q -X ../dolphin_libretro.so.zip dolphin_libretro.so)
+          (cd stage && zip -q -X ../dolphin_libretro${{ matrix.suffix }}.so.zip dolphin_libretro.so)
           file "$lib"
-          ls -lh dolphin_libretro.so.zip
+          ls -lh dolphin_libretro${{ matrix.suffix }}.so.zip
 
       - uses: actions/upload-artifact@v4
         with:
-          name: linux
-          path: dolphin_libretro.so.zip
+          name: linux${{ matrix.suffix }}
+          path: dolphin_libretro${{ matrix.suffix }}.so.zip
           if-no-files-found: error
 
   # Both architectures on one Apple Silicon runner, with the arguments libretro's
@@ -408,7 +422,7 @@ jobs:
           cat > notes.md <<EOF
           Dolphin libretro core built for retroXR, from \`$GITHUB_SHA\`.
 
-          Windows x86_64, Android arm64-v8a, Linux x86_64 and macOS arm64 and
+          Windows x86_64, Android arm64-v8a, Linux x86_64 and arm64, and macOS arm64 and
           x86_64. The source for these binaries is this tag, which is how the
           GPLv2+ obligation is met.
 
@@ -449,6 +463,7 @@ jobs:
             dist/dolphin_libretro.dll.zip \
             dist/dolphin_libretro_android.so.zip \
             dist/dolphin_libretro.so.zip \
+            dist/dolphin_libretro_arm64.so.zip \
             dist/dolphin_libretro_arm64.dylib.zip \
             dist/dolphin_libretro_x86_64.dylib.zip \
             --repo "$GITHUB_REPOSITORY" --clobber
