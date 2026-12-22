@@ -1093,15 +1093,13 @@ void UpdateWiimoteMappings(const WiimoteUpdateFlags& f, unsigned port, unsigned 
 
       if (f.irMode && device == RETRO_DEVICE_WIIMOTE_NC)
       {
-        // mouse
-        if (irMode != 0 && irMode != 1)
-        {
-          ControllerEmu::ControlGroup* wmTilt = wm->GetWiimoteGroup(WiimoteEmu::WiimoteGroup::Tilt);
-          wmTilt->SetControlExpression(0, "`" + devAnalog + ":Y1-`");  // Forward
-          wmTilt->SetControlExpression(1, "`" + devAnalog + ":Y1+`");  // Backward
-          wmTilt->SetControlExpression(2, "`" + devAnalog + ":X1-`");  // Left
-          wmTilt->SetControlExpression(3, "`" + devAnalog + ":X1+`");  // Right
-        }
+        // Right stick: pointer in stick IR modes, tilt in mouse mode.
+        const bool stick_aims = irMode == 0 || irMode == 1;
+        ControllerEmu::ControlGroup* wmTilt = wm->GetWiimoteGroup(WiimoteEmu::WiimoteGroup::Tilt);
+        wmTilt->SetControlExpression(0, stick_aims ? "" : "`" + devAnalog + ":Y1-`");  // Forward
+        wmTilt->SetControlExpression(1, stick_aims ? "" : "`" + devAnalog + ":Y1+`");  // Backward
+        wmTilt->SetControlExpression(2, stick_aims ? "" : "`" + devAnalog + ":X1-`");  // Left
+        wmTilt->SetControlExpression(3, stick_aims ? "" : "`" + devAnalog + ":X1+`");  // Right
       }
     }
 
@@ -1772,15 +1770,14 @@ void retro_set_controller_port_device_wii(unsigned port, unsigned device)
     }
     else
     {
-      // No sensors on offer, so tilt falls back to a stick. With a Nunchuk
-      // fitted the left one IS the Nunchuk's, so it moves to the right one,
-      // which is what descWiimoteNunchuk has been advertising to frontends all
-      // along with nothing behind it.
-      const std::string tiltAxis = (device == RETRO_DEVICE_WIIMOTE_NC) ? "1" : "0";
-      wmTilt->SetControlExpression(0, "`" + devAnalog + ":Y" + tiltAxis + "-`");  // Forward
-      wmTilt->SetControlExpression(1, "`" + devAnalog + ":Y" + tiltAxis + "+`");  // Backward
-      wmTilt->SetControlExpression(2, "`" + devAnalog + ":X" + tiltAxis + "-`");  // Left
-      wmTilt->SetControlExpression(3, "`" + devAnalog + ":X" + tiltAxis + "+`");  // Right
+      // Left stick tilt. Nunchuk tilt is bound in UpdateWiimoteMappings.
+      if (device != RETRO_DEVICE_WIIMOTE_NC)
+      {
+        wmTilt->SetControlExpression(0, "`" + devAnalog + ":Y0-`");  // Forward
+        wmTilt->SetControlExpression(1, "`" + devAnalog + ":Y0+`");  // Backward
+        wmTilt->SetControlExpression(2, "`" + devAnalog + ":X0-`");  // Left
+        wmTilt->SetControlExpression(3, "`" + devAnalog + ":X0+`");  // Right
+      }
     }
 
     // And the Nunchuk's own accelerometer, on the sub-device the frontend was
