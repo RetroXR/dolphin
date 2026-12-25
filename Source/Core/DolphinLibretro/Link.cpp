@@ -175,7 +175,9 @@ void Handover(const std::function<void()>& job)
   ++s_handovers;
   s_job = &job;
   s_job_done = false;
-  s_job_posted.store(true, std::memory_order_release);
+  // Sequentially consistent, as is the load in Service: Wakeup reads the loop's state
+  // next, and past a weaker store it could skip a wake that the loop still needs.
+  s_job_posted.store(true);
   lock.unlock();
   system.GetFifo().WakeGpuLoop();
   // Most advances come back within microseconds: wait for that without sleeping,
@@ -346,7 +348,8 @@ void AdvanceFromCPU(u64 local)
 // On the CPU thread: tells the other one how far this one has run.
 void Post(u64 now)
 {
-  s_reached.store(now, std::memory_order_release);
+  // Sequentially consistent for the wake, as in Handover.
+  s_reached.store(now);
   Core::System::GetInstance().GetFifo().WakeGpuLoop();
 }
 
@@ -377,7 +380,7 @@ void AwaitGrant(u64 tick)
 // On the thread running retro_run: the advances the CPU thread has run past.
 void Follow()
 {
-  while (s_ahead && s_next.load() <= s_reached.load(std::memory_order_acquire))
+  while (s_ahead && s_next.load() <= s_reached.load())
   {
     u64 local;
     u64 end;
@@ -866,7 +869,7 @@ void Service()
   // Every turn of the GPU loop asks; most find nothing posted. Only the thread
   // running retro_run runs one: a frontend may run the other consoles of the
   // bus there.
-  const bool posted = s_job_posted.load(std::memory_order_acquire);
+  const bool posted = s_job_posted.load();
   if ((!posted && !s_ahead) ||
       std::this_thread::get_id() != s_run_thread.load(std::memory_order_relaxed))
     return;
