@@ -49,6 +49,34 @@ u64 WireTicks(u64 ticks_per_second, size_t len)
          GC_STOP_BIT_NS * ticks_per_second / 1000000000;
 }
 
+// The Game Boy Advance's side, on its own clock.
+constexpr u64 GBA_CYCLES_PER_SECOND = 16777216;
+constexpr u64 GBA_BITS_PER_SECOND = 250000;
+constexpr u64 GBA_STOP_BIT_NS = 14000;
+
+// Ticks after a command lands by which its reply has. The bus rounds a landing up
+// to the receiver's clock, on the way there and on the way back: two cycles cover it.
+u64 ReplyTicks(u64 ticks_per_second, u8 command)
+{
+  u64 len = 0;
+  switch (command)
+  {
+  case 0xFF:  // RESET
+  case 0x00:  // STATUS
+    len = 3;
+    break;
+  case 0x14:  // READ
+    len = 5;
+    break;
+  default:  // WRITE; any other gets an empty one, as late as a byte would be.
+    len = 1;
+    break;
+  }
+  const u64 cycles = len * 8 * GBA_CYCLES_PER_SECOND / GBA_BITS_PER_SECOND +
+                     GBA_STOP_BIT_NS * GBA_CYCLES_PER_SECOND / 1000000000;
+  return (cycles + 2) * ticks_per_second / GBA_CYCLES_PER_SECOND + 1;
+}
+
 // Message kinds, matching mGBA's sio_netlink.c byte for byte. Its enum reads
 //
 //     NL_MODE = 1, NL_XFER_START, NL_XFER_DATA, NL_LINES, NL_STATE_ACK,
@@ -91,7 +119,9 @@ public:
     msg[4] = data[0];
     if (len > 1)
       std::memcpy(&msg[5], &data[1], std::min<size_t>(len - 1, 4));
-    Link::Send(m_port, ticks + WireTicks(m_ticks_per_second, len), msg, sizeof(msg));
+    const u64 landing = ticks + WireTicks(m_ticks_per_second, len);
+    Link::Send(m_port, landing, msg, sizeof(msg),
+               landing + ReplyTicks(m_ticks_per_second, data[0]));
   }
 
   int Receive(u8* data, u8 bytes, u64 ticks) override

@@ -12,6 +12,14 @@
 // event advances again. Nothing the console does between two advances can reach
 // the bus before the promise, so the console runs as far as every peer has
 // promised and no further.
+//
+// In dual core with only Game Boy Advances on the bus, the CPU thread does not
+// stop at each grant. A Game Boy Advance sends nothing but the reply to a
+// command, so with none on its way nothing can reach the console. The CPU thread
+// posts where it stands and runs on, and the thread running retro_run makes the
+// same advances, at the same ticks and with the same messages, behind it
+// (Follow). The CPU thread waits for those only where a reply is due
+// (AwaitGrant), and every advance is made before the frame ends.
 
 #include "DolphinLibretro/Link.h"
 
@@ -52,6 +60,9 @@ struct Message
 {
   u64 tick = 0;
   std::vector<u8> data;
+  // Where the console stood when it sent this: the first advance past it takes it.
+  // Not saved, as no message waits for one at a frame edge.
+  u64 made = 0;
 };
 
 struct Slot
@@ -74,6 +85,8 @@ struct Slot
   std::deque<Message> inbox;
   // Sent by the device and not yet handed to the bus.
   std::vector<Message> outbox;
+  // The tick by which the reply to everything sent has landed.
+  u64 answered_by = 0;
   // For the log at unload.
   u64 sent = 0;
   u64 received = 0;
@@ -108,6 +121,18 @@ u64 s_end = 0;
 u64 s_local = 0;
 u64 s_grant = UNBOUNDED;
 
+// Whether the CPU thread runs ahead of the bus in this frame. Changes at the
+// frame's edges, where only one of the two threads runs.
+std::atomic<bool> s_ahead{false};
+// How far the CPU thread has run, and the tick of the next advance: the last grant.
+std::atomic<u64> s_reached{0};
+std::atomic<u64> s_next{0};
+// Set while the CPU thread sleeps in AwaitGrant.
+std::atomic<bool> s_cpu_sleeps{false};
+// The CPU thread's next post, and how many ticks lie between two.
+u64 s_post = 0;
+u64 s_post_step = 1;
+
 CoreTiming::EventType* s_ev_frame_start = nullptr;
 CoreTiming::EventType* s_ev_advance = nullptr;
 CoreTiming::EventType* s_ev_frame_end = nullptr;
@@ -122,8 +147,10 @@ bool s_shutdown = false;
 // Lock-free mirrors of a posted job and its completion, for the spin above.
 std::atomic<bool> s_job_posted{false};
 std::atomic<bool> s_job_finished{false};
-// Advances the CPU thread handed over, for the log at unload.
+// Advances the CPU thread handed over, and its waits for a reply that was not
+// there yet, for the log at unload.
 u64 s_handovers = 0;
+u64 s_waits = 0;
 
 const char* Protocol(unsigned port)
 {
@@ -165,16 +192,16 @@ void Handover(const std::function<void()>& job)
   s_job = nullptr;
 }
 
-// On the thread running retro_run, with s_mutex held.
-void SendQueued(Slot& slot)
+// On the thread running retro_run, with s_mutex held: what was sent before `before`.
+void SendQueued(Slot& slot, u64 before)
 {
-  for (const Message& message : slot.outbox)
+  auto it = slot.outbox.begin();
+  for (; it != slot.outbox.end() && it->made < before; ++it)
   {
-    s_link.send_msg(slot.handle, message.tick, RETRO_LINK_BROADCAST, message.data.data(),
-                    message.data.size());
+    s_link.send_msg(slot.handle, it->tick, RETRO_LINK_BROADCAST, it->data.data(), it->data.size());
     ++slot.sent;
   }
-  slot.outbox.clear();
+  slot.outbox.erase(slot.outbox.begin(), it);
 }
 
 // One advance of every attached port, standing at `local`, asking no further than
@@ -192,11 +219,13 @@ void AdvanceAll(u64 local, u64 end)
     // The request: the frame's end, and the promise and grain of every cabled
     // port. A port cabled to nothing is granted everything and bounds nothing.
     u64 request = end;
+    // The CPU thread may already have sent what belongs to a later advance.
+    const u64 before = s_ahead && local != end ? local : UNBOUNDED;
     for (Slot& slot : s_slots)
     {
       if (!slot.attached)
         continue;
-      SendQueued(slot);
+      SendQueued(slot, before);
       const u64 lead = slot.lead_at ? std::max<u64>(slot.lead_at(local), 1) : slot.lead;
       slot.safe = std::max(slot.safe, local + lead);
       // A longer lead asks for longer runs between meetings too.
@@ -314,6 +343,85 @@ void AdvanceFromCPU(u64 local)
   ScheduleLanding();
 }
 
+// On the CPU thread: tells the other one how far this one has run.
+void Post(u64 now)
+{
+  s_reached.store(now, std::memory_order_release);
+  Core::System::GetInstance().GetFifo().WakeGpuLoop();
+}
+
+// On the CPU thread, running ahead: until everything that lands by `tick` is in.
+void AwaitGrant(u64 tick)
+{
+  // A message is received once the grant is past its landing.
+  tick = std::min(tick, s_end - 1);
+  const auto granted = [tick] { return s_next.load() > tick; };
+  if (granted())
+    return;
+
+  ++s_waits;
+  Post(Core::System::GetInstance().GetCoreTiming().GetTicks());
+  // As in Handover: a sleep and a wake cost more than most of these waits.
+  const auto spin_until = std::chrono::steady_clock::now() + std::chrono::microseconds(200);
+  while (std::chrono::steady_clock::now() < spin_until)
+  {
+    if (granted())
+      return;
+  }
+  std::unique_lock lock(s_handover_mutex);
+  s_cpu_sleeps = true;
+  s_handover_cv.wait(lock, [&granted] { return granted() || s_shutdown; });
+  s_cpu_sleeps = false;
+}
+
+// On the thread running retro_run: the advances the CPU thread has run past.
+void Follow()
+{
+  while (s_ahead && s_next.load() <= s_reached.load(std::memory_order_acquire))
+  {
+    u64 local;
+    u64 end;
+    {
+      std::lock_guard lock(s_mutex);
+      local = s_next.load();
+      end = s_end;
+      if (!s_active || local >= end)
+        return;
+      s_local = local;
+    }
+    AdvanceAll(local, end);
+
+    u64 grant;
+    {
+      std::lock_guard lock(s_mutex);
+      grant = s_grant;
+    }
+    if (grant <= local)
+    {
+      ERROR_LOG_FMT(CORE, "Link: granted {} standing at {}; the console runs on", grant, local);
+      grant = UNBOUNDED;
+    }
+    s_next.store(grant);
+    if (s_cpu_sleeps.load())
+    {
+      {
+        std::lock_guard lock(s_handover_mutex);
+      }
+      s_handover_cv.notify_all();
+    }
+  }
+}
+
+// With s_mutex held, on the CPU thread at a frame's start. A frame on the
+// Ethernet comes unasked, so with that port on the bus every grant is met.
+bool MayRunAhead(Core::System& system)
+{
+  if (!system.IsDualCoreMode() || !Core::IsCPUThread() || s_slots[ETHERNET_PORT].attached)
+    return false;
+  return std::any_of(s_slots.begin(), s_slots.end(),
+                     [](const Slot& slot) { return slot.attached && slot.peers >= 2; });
+}
+
 void FrameStartCallback(Core::System& system, u64, s64)
 {
   u64 local;
@@ -332,15 +440,47 @@ void FrameStartCallback(Core::System& system, u64, s64)
     s_grant = UNBOUNDED;
     local = s_edge;
     end = s_end;
+
+    s_next = local;
+    s_reached = local;
+    s_ahead = MayRunAhead(system);
+    if (s_ahead)
+    {
+      // Posted at the ticks the console would be granted, so that it runs the
+      // same slices either way.
+      s_post_step = UNBOUNDED;
+      for (const Slot& slot : s_slots)
+      {
+        if (slot.attached && slot.peers >= 2)
+          s_post_step = std::min({s_post_step, slot.lead, slot.grain});
+      }
+      s_post = local + s_post_step;
+    }
   }
   system.GetCoreTiming().RemoveEvent(s_ev_advance);
   system.GetCoreTiming().RemoveEvent(s_ev_frame_end);
   system.GetCoreTiming().ScheduleEvent(Delay(end), s_ev_frame_end);
-  AdvanceFromCPU(local);
+  if (!s_ahead)
+  {
+    AdvanceFromCPU(local);
+    return;
+  }
+  Post(local);
+  if (s_post < end)
+    system.GetCoreTiming().ScheduleEvent(Delay(s_post), s_ev_advance);
 }
 
 void AdvanceCallback(Core::System& system, u64, s64)
 {
+  if (s_ahead)
+  {
+    Post(system.GetCoreTiming().GetTicks());
+    s_post += s_post_step;
+    if (s_post < s_end)
+      system.GetCoreTiming().ScheduleEvent(Delay(s_post), s_ev_advance);
+    return;
+  }
+
   u64 local;
   {
     std::lock_guard lock(s_mutex);
@@ -360,6 +500,7 @@ void FrameEndCallback(Core::System& system, u64, s64)
     s_ended = true;
     s_open = false;
     s_edge = s_end;
+    s_reached = s_end;
   }
   system.GetCoreTiming().RemoveEvent(s_ev_advance);
   // First thing in the next frame, which starts at this edge.
@@ -391,6 +532,7 @@ void ResetSlots()
   s_active = s_new_edge = s_ended = s_open = false;
   s_span = s_edge = s_end = s_local = 0;
   s_grant = UNBOUNDED;
+  s_ahead = false;
 }
 
 void DoMessages(PointerWrap& p, std::deque<Message>& messages)
@@ -512,6 +654,9 @@ void Close(unsigned port)
 {
   if (port >= PORT_COUNT)
     return;
+  // What it sent before now still goes out.
+  if (s_ahead && Core::IsCPUThread())
+    AwaitGrant(Core::System::GetInstance().GetCoreTiming().GetTicks());
   std::lock_guard lock(s_mutex);
   Slot& slot = s_slots[port];
   slot.wanted = false;
@@ -530,23 +675,28 @@ unsigned Peers(unsigned port)
   return slot.wanted && slot.attached ? slot.peers : 0;
 }
 
-void Send(unsigned port, u64 tick, const u8* data, size_t len)
+void Send(unsigned port, u64 tick, const u8* data, size_t len, u64 answered_by)
 {
   if (port >= PORT_COUNT || len > RETRO_LINK_MAX_PAYLOAD)
     return;
+  const u64 now = Core::System::GetInstance().GetCoreTiming().GetTicks();
   std::lock_guard lock(s_mutex);
   Slot& slot = s_slots[port];
   // With nobody at the other end the cable carries nothing.
   if (!slot.wanted || !slot.attached || slot.peers < 2)
     return;
   slot.outbox.push_back(
-      Message{std::max(tick, slot.safe), std::vector<u8>(data, data + len)});
+      Message{std::max(tick, slot.safe), std::vector<u8>(data, data + len), now});
+  slot.answered_by = std::max(slot.answered_by, answered_by);
 }
 
 bool Receive(unsigned port, u64 now, u8* buf, size_t* len, u64* tick)
 {
   if (port >= PORT_COUNT)
     return false;
+  // Nothing lands once the last command is answered.
+  if (s_ahead)
+    AwaitGrant(std::min(now, s_slots[port].answered_by));
   std::lock_guard lock(s_mutex);
   Slot& slot = s_slots[port];
   if (slot.inbox.empty() || slot.inbox.front().tick > now)
@@ -668,8 +818,11 @@ void FrameEnd()
     s_ended = false;
     edge = s_edge;
   }
+  // The CPU thread has stopped at the frame's end: make what advances are left.
+  Follow();
   // The frame-end publish: every port at the frame's end, asking for nothing.
   AdvanceAll(edge, edge);
+  s_ahead = false;
 }
 
 void Shutdown()
@@ -696,8 +849,11 @@ void Shutdown()
     }
     if (s_handovers)
       INFO_LOG_FMT(CORE, "Link: {} hand-overs from the CPU thread", s_handovers);
+    if (s_waits)
+      INFO_LOG_FMT(CORE, "Link: the CPU thread waited for {} replies", s_waits);
   }
   s_handovers = 0;
+  s_waits = 0;
   ResetSlots();
   Core::SetFrameEndByTime(false);
   s_have_bus = false;
@@ -710,8 +866,12 @@ void Service()
   // Every turn of the GPU loop asks; most find nothing posted. Only the thread
   // running retro_run runs one: a frontend may run the other consoles of the
   // bus there.
-  if (!s_job_posted.load(std::memory_order_acquire) ||
+  const bool posted = s_job_posted.load(std::memory_order_acquire);
+  if ((!posted && !s_ahead) ||
       std::this_thread::get_id() != s_run_thread.load(std::memory_order_relaxed))
+    return;
+  Follow();
+  if (!posted)
     return;
   const std::function<void()>* job;
   {
@@ -756,7 +916,11 @@ void DoState(PointerWrap& p)
     std::deque<Message> outbox(slot.outbox.begin(), slot.outbox.end());
     DoMessages(p, outbox);
     if (p.IsReadMode())
+    {
       slot.outbox.assign(outbox.begin(), outbox.end());
+      // A command sent before the edge may still be on its way: none takes this long.
+      slot.answered_by = s_edge + s_ticks_per_second / 1000;
+    }
   }
 }
 }  // namespace Libretro::Link

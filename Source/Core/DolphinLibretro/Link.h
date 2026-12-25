@@ -18,7 +18,8 @@
 // time the console reaches the grant, and at its end. A device only queues what
 // it sends and reads what has landed. Every call to the frontend is made on the
 // thread running retro_run; in dual core the CPU thread hands its advances over
-// to that thread, which is running the GPU loop (Host_LinkService).
+// to that thread, which is running the GPU loop (Host_LinkService), or, with only
+// Game Boy Advances on the bus, leaves them to it and runs on (Link.cpp).
 namespace Libretro::Link
 {
 // Ports 0-3 are the controller sockets, port 4 the broadband adapter.
@@ -54,7 +55,8 @@ u64 Promise(unsigned port);
 // Ports on the bus, this one included; 0 when it is cabled to nothing.
 unsigned Peers(unsigned port);
 // Queued, and sent at the next meeting; a tick below the promise is raised to it.
-void Send(unsigned port, u64 tick, const u8* data, size_t len);
+// `answered_by` is, on a controller socket, the tick by which its reply has landed.
+void Send(unsigned port, u64 tick, const u8* data, size_t len, u64 answered_by = 0);
 // The next message that has landed by `now`. `len` is the buffer's size on the
 // way in and the message's on the way out; a longer message is cut short.
 bool Receive(unsigned port, u64 now, u8* buf, size_t* len, u64* tick);
