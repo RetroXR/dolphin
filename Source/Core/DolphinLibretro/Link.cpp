@@ -892,6 +892,11 @@ void Service()
   s_handover_cv.notify_all();
 }
 
+u32 GetStateVersion()
+{
+  return STATE_VERSION;
+}
+
 void DoState(PointerWrap& p)
 {
   std::lock_guard lock(s_mutex);

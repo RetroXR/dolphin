@@ -1,6 +1,7 @@
 
 #include <cstdint>
 #include <libretro.h>
+#include <cstring>
 #include <string>
 #include <thread>
 
@@ -540,6 +541,18 @@ void retro_run(void)
     poll_microphone();
 }
 
+// The last bytes of a state: Dolphin's state carries no version on this path, so a state
+// from a build that writes another format is refused by this, before any of it is loaded.
+// A state without the magic is from before there was one, and is loaded unchecked.
+struct StateTrailer
+{
+  static constexpr u32 MAGIC = 0x54534C44;  // "DLST"
+
+  u32 magic = MAGIC;
+  u32 dolphin_version = State::GetVersion();
+  u32 link_version = Libretro::Link::GetStateVersion();
+};
+
 size_t retro_serialize_size(void)
 {
   size_t size = 0;
@@ -561,14 +574,18 @@ size_t retro_serialize_size(void)
   if (system.IsDualCoreMode())
     ar->SetPassthrough(false);
 
-  return size;
+  return size + sizeof(StateTrailer);
 }
 
 bool retro_serialize(void* data, size_t size)
 {
   Core::System& system = Core::System::GetInstance();
-  if (!Core::IsRunning(system))
+  if (!Core::IsRunning(system) || size < sizeof(StateTrailer))
     return false;
+
+  size -= sizeof(StateTrailer);
+  u8* const trailer_data = static_cast<u8*>(data) + size;
+  bool saved = false;
 
   AsyncRequests* ar = AsyncRequests::GetInstance();
 
@@ -582,6 +599,8 @@ bool retro_serialize(void* data, size_t size)
   Core::RunOnCPUThread(Core::System::GetInstance(), [&] {
     PointerWrap p((u8**)&data, size, PointerWrap::Mode::Write);
     State::DoState(Core::System::GetInstance(), p);
+    // Another mode by now means that the state did not fit.
+    saved = p.IsWriteMode();
   }, true);
 
   if (!was_cpu)
@@ -590,7 +609,12 @@ bool retro_serialize(void* data, size_t size)
   if (system.IsDualCoreMode())
     ar->SetPassthrough(false);
 
-  return true;
+  if (saved)
+  {
+    const StateTrailer trailer;
+    std::memcpy(trailer_data, &trailer, sizeof(trailer));
+  }
+  return saved;
 }
 
 bool retro_unserialize(const void* data, size_t size)
@@ -598,6 +622,26 @@ bool retro_unserialize(const void* data, size_t size)
   Core::System& system = Core::System::GetInstance();
   if (!Core::IsRunning(system))
     return false;
+
+  if (size >= sizeof(StateTrailer))
+  {
+    const StateTrailer ours;
+    StateTrailer trailer;
+    std::memcpy(&trailer, static_cast<const u8*>(data) + size - sizeof(trailer), sizeof(trailer));
+    if (trailer.magic == StateTrailer::MAGIC)
+    {
+      if (trailer.dolphin_version != ours.dolphin_version ||
+          trailer.link_version != ours.link_version)
+      {
+        ERROR_LOG_FMT(CORE, "State refused: it is version {}.{}, and this core reads {}.{}",
+                      trailer.dolphin_version, trailer.link_version, ours.dolphin_version,
+                      ours.link_version);
+        return false;
+      }
+      size -= sizeof(trailer);
+    }
+  }
+  bool loaded = false;
 
   AsyncRequests* ar = AsyncRequests::GetInstance();
 
@@ -611,6 +655,10 @@ bool retro_unserialize(const void* data, size_t size)
   Core::RunOnCPUThread(Core::System::GetInstance(), [&] {
     PointerWrap p((u8**)&data, size, PointerWrap::Mode::Read);
     State::DoState(Core::System::GetInstance(), p);
+    // Another mode by now means that the rest could not be read.
+    loaded = p.IsReadMode();
+    if (!loaded)
+      ERROR_LOG_FMT(CORE, "The state could not be read whole, and part of it may be loaded");
   }, true);
 
   if (!was_cpu)
@@ -619,7 +667,7 @@ bool retro_unserialize(const void* data, size_t size)
   if (system.IsDualCoreMode())
     ar->SetPassthrough(false);
 
-  return true;
+  return loaded;
 }
 
 unsigned retro_get_region()

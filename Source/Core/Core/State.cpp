@@ -206,6 +206,13 @@ void DoState(Core::System& system, PointerWrap& p)
 #endif  // USE_RETRO_ACHIEVEMENTS
 }
 
+#ifdef __LIBRETRO__
+u32 GetVersion()
+{
+  return STATE_VERSION;
+}
+#endif
+
 static bool CheckIfStateLoadIsAllowed(Core::System& system)
 {
   if (!Core::IsRunningOrStarting(system))

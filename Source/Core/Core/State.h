@@ -123,5 +123,7 @@ void SetOnAfterLoadCallback(AfterLoadCallbackFunc callback);
 
 #ifdef __LIBRETRO__
 void DoState(Core::System& system, PointerWrap& p);
+// The version of what DoState writes, which carries none itself.
+u32 GetVersion();
 #endif
 }  // namespace State

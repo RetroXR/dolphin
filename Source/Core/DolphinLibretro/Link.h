@@ -66,6 +66,9 @@ bool Receive(unsigned port, u64 now, u8* buf, size_t* len, u64* tick);
 // frame.
 void SyncPorts();
 
+// The version of what a state holds of the link.
+u32 GetStateVersion();
+
 // In retro_run, around the frame: attaches and detaches at the frame edge, and
 // makes the frame-end publish.
 void FrameStart();
