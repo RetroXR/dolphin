@@ -18,6 +18,7 @@
 #include "Core/Config/MainSettings.h"
 #include "Core/ConfigManager.h"
 #include "Core/CoreTiming.h"
+#include "Core/HW/CPU.h"
 #include "Core/HW/GPFifo.h"
 #include "Core/HW/Memmap.h"
 #include "Core/Host.h"
@@ -329,18 +330,22 @@ void FifoManager::RunGpuLoop()
 #endif
 
         // Do nothing while paused
-        if (!m_emu_running_state.IsSet())
-        {
 #ifdef __LIBRETRO__
-          // retro_run owns this thread, and the loop only ends when Callback_NewField
-          // stops it from the CPU thread at a field boundary — which can never arrive
-          // while the core is paused. Staying here deadlocks: retro_run never returns,
-          // so the DoFrameStep that would resume the core never runs again. Leave, and
-          // let the next retro_run advance it.
+        // The CPU thread is told to pause before it is out of its run loop. It may still
+        // read the EFB or the bounding box on the way, so it is served until it is out.
+        if (!m_emu_running_state.IsSet() && !m_system.GetCPU().IsCPUThreadActive())
+        {
+          // retro_run owns this thread, and the loop only ends when the CPU thread stops
+          // it at the end of a frame — which can never arrive while the core is paused.
+          // Staying here deadlocks: retro_run never returns, so the DoFrameStep that would
+          // resume the core never runs again. Leave, and let the next retro_run advance it.
           m_gpu_mainloop.Stop(Common::BlockingLoop::StopMode::NonBlock);
-#endif
           return;
         }
+#else
+        if (!m_emu_running_state.IsSet())
+          return;
+#endif
 
         if (m_use_deterministic_gpu_thread)
         {

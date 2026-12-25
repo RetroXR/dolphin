@@ -165,6 +165,14 @@ void CPUManager::Run()
       state_lock.lock();
       m_state_cpu_thread_active = false;
       m_state_cpu_idle_cvar.notify_all();
+#ifdef __LIBRETRO__
+      // With the lock held, so that the next frame step cannot start before the stop is made.
+      if (m_stop_gpu_loop_when_idle)
+      {
+        m_stop_gpu_loop_when_idle = false;
+        m_system.GetFifo().StopGpuLoop();
+      }
+#endif
       break;
 
     case State::Stepping:
@@ -253,6 +261,13 @@ void CPUManager::RunSingleFrame()
   power_pc.RunLoop();
 
   AsyncRequests::GetInstance()->PullEvents();
+}
+#endif
+
+#ifdef __LIBRETRO__
+void CPUManager::StopGpuLoopWhenIdle()
+{
+  m_stop_gpu_loop_when_idle = true;
 }
 #endif
 

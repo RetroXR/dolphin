@@ -110,6 +110,12 @@ public:
 #ifdef __LIBRETRO__
   // Wakes the CPU thread to run the jobs queued for it.
   void WakeForJobs();
+
+  // Whether the CPU thread is in its run loop, which Break does not wait for it to leave.
+  bool IsCPUThreadActive() const { return m_state_cpu_thread_active; }
+  // On the CPU thread, after the Break that ends a dual core frame step: the GPU loop is
+  // stopped once this thread is out of its run loop, and serves its requests until then.
+  void StopGpuLoopWhenIdle();
 #endif
 
 #ifdef __LIBRETRO__
@@ -149,7 +155,8 @@ private:
   std::condition_variable m_state_cpu_idle_cvar;
   // When m_state changes / m_state_paused_and_locked becomes false (for CPU Thread only)
   std::condition_variable m_state_cpu_cvar;
-  bool m_state_cpu_thread_active = false;
+  // Requires m_state_change_lock to modify the value, and is atomic for reads without it.
+  std::atomic<bool> m_state_cpu_thread_active{false};
   bool m_state_paused_and_locked = false;
   bool m_state_system_request_stepping = false;
   bool m_state_cpu_step_instruction = false;
@@ -160,6 +167,8 @@ private:
   Core::System& m_system;
 #ifdef __LIBRETRO__
   std::atomic<bool> cpu_run_state_reached{false};
+  // Only used on the CPU thread.
+  bool m_stop_gpu_loop_when_idle = false;
 #endif
 };
 }  // namespace CPU

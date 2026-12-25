@@ -1009,6 +1009,7 @@ void Callback_FramePresented(const PresentInfo& present_info)
 void Callback_NewField(Core::System& system)
 {
 #ifdef __LIBRETRO__
+  bool stop_gpu_loop = system.IsDualCoreMode() && !s_frame_end_by_time;
   if (s_frame_step && !s_frame_end_by_time)
 #else
   if (s_frame_step)
@@ -1027,13 +1028,19 @@ void Callback_NewField(Core::System& system)
     {
       s_frame_step = false;
       system.GetCPU().Break();
+#ifdef __LIBRETRO__
+      // The CPU runs one more block before it stops, which may wait on the GPU loop.
+      if (stop_gpu_loop)
+        system.GetCPU().StopGpuLoopWhenIdle();
+      stop_gpu_loop = false;
+#endif
       NotifyStateChanged(Core::GetState(system));
     }
   }
 
   AchievementManager::GetInstance().DoFrame();
 #ifdef __LIBRETRO__
-  if (system.IsDualCoreMode() && !s_frame_end_by_time)
+  if (stop_gpu_loop)
     system.GetFifo().StopGpuLoop();
 #endif
 }
@@ -1237,10 +1244,14 @@ void EndFrameByTime(Core::System& system)
   {
     s_frame_step = false;
     system.GetCPU().Break();
+    if (system.IsDualCoreMode())
+      system.GetCPU().StopGpuLoopWhenIdle();
     NotifyStateChanged(Core::GetState(system));
   }
-  if (system.IsDualCoreMode())
+  else if (system.IsDualCoreMode())
+  {
     system.GetFifo().StopGpuLoop();
+  }
 }
 #endif
 
