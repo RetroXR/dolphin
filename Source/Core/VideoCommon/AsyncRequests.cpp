@@ -36,6 +36,11 @@ void AsyncRequests::QueueEvent(Event&& event)
 
   auto& system = Core::System::GetInstance();
   system.GetFifo().RunGpu();
+#ifdef __LIBRETRO__
+  // RunGpu leaves a deterministic GPU thread asleep, which would find this event
+  // only at its next burst or timeout.
+  system.GetFifo().WakeGpuLoop();
+#endif
 }
 
 void AsyncRequests::WaitForEmptyQueue()

@@ -5,6 +5,12 @@
 
 #include <thread>
 
+#if defined(_M_X86_64)
+#include <emmintrin.h>
+#elif defined(_MSC_VER) && defined(_M_ARM64)
+#include <intrin.h>
+#endif
+
 #ifndef _WIN32
 #include <tuple>
 #endif
@@ -27,6 +33,20 @@ void SleepCurrentThread(int ms);
 inline void YieldCPU()
 {
   std::this_thread::yield();
+}
+
+// Between two polls of a spin of microseconds: lets the core idle for a few
+// cycles without giving up the thread. On ARM64 "yield" does nothing on most
+// cores, so this is the barrier, which does stall one.
+inline void SpinPause()
+{
+#if defined(_M_X86_64)
+  _mm_pause();
+#elif defined(_MSC_VER) && defined(_M_ARM64)
+  __isb(_ARM64_BARRIER_SY);
+#elif defined(__aarch64__)
+  __asm__ volatile("isb");
+#endif
 }
 
 void SetCurrentThreadName(const char* name);

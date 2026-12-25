@@ -4,11 +4,13 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <thread>
 
 #include "Common/Event.h"
 #include "Common/Flag.h"
+#include "Common/Thread.h"
 
 namespace Common
 {
@@ -122,8 +124,12 @@ public:
   // requirements.
   // The optional timeout parameter is a timeout for how periodically the payload should be called.
   // Use timeout = 0 to run without a timeout at all.
+  // With max_busy_time, a loop that is done watches for a Wakeup() that long, without calling the
+  // payload, and then sleeps whether or not it was allowed to. Everything that gives the payload
+  // something to do must then call Wakeup(). At 0 it calls the payload until AllowSleep().
   template <class F>
-  void Run(F payload, int64_t timeout = 0)
+  void Run(F payload, int64_t timeout = 0,
+           std::chrono::microseconds max_busy_time = std::chrono::microseconds::zero())
   {
     // Asserts that Prepare is called at least once before we enter the loop.
     // But a good implementation should call this before already.
@@ -162,7 +168,8 @@ public:
       case STATE_DONE:
         // We're done now. So time to check if we want to sleep or if we want to stay in a busy
         // loop.
-        if (m_may_sleep.TestAndClear())
+        if (m_may_sleep.TestAndClear() ||
+            (max_busy_time.count() > 0 && !WaitForWakeup(max_busy_time)))
         {
           // Try to set the sleeping state.
           if (m_running_state-- != STATE_DONE)
@@ -233,6 +240,24 @@ public:
   void AllowSleep() { m_may_sleep.Set(); }
 
 private:
+  // Watches for a Wakeup() for up to max_time. Returns whether one came.
+  bool WaitForWakeup(std::chrono::microseconds max_time) const
+  {
+    // Reading the clock costs more than the check, so it is read once in a while.
+    constexpr int CHECKS_PER_CLOCK_READ = 32;
+    const auto deadline = std::chrono::steady_clock::now() + max_time;
+    do
+    {
+      for (int i = 0; i < CHECKS_PER_CLOCK_READ; ++i)
+      {
+        if (m_running_state.load(std::memory_order_acquire) != STATE_DONE)
+          return true;
+        SpinPause();
+      }
+    } while (std::chrono::steady_clock::now() < deadline);
+    return false;
+  }
+
   std::mutex m_wait_lock;
   std::mutex m_prepare_lock;
 

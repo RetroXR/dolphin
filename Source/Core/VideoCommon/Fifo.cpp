@@ -4,6 +4,7 @@
 #include "VideoCommon/Fifo.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstring>
 
 #include "Common/Assert.h"
@@ -161,6 +162,11 @@ void FifoManager::EmulatorState(bool running)
     m_gpu_mainloop.Wakeup();
   else
     m_gpu_mainloop.AllowSleep();
+#ifdef __LIBRETRO__
+  // RunGpuLoop returns to retro_run once it sees the pause, so tell it if it sleeps.
+  if (!running)
+    m_gpu_mainloop.Wakeup();
+#endif
 }
 
 void FifoManager::SyncGPU(SyncGPUReason reason, bool may_move_read_ptr)
@@ -300,6 +306,15 @@ void FifoManager::ResetVideoBuffer()
   m_fifo_aux_read_ptr = m_fifo_aux_data;
 }
 
+#ifdef __LIBRETRO__
+// How long the GPU loop watches for work before it sleeps. About what a sleep and
+// a wake cost: spinning on takes a core from the threads this one waits for, on a
+// headset that gives the whole app three.
+static constexpr std::chrono::microseconds GPU_LOOP_MAX_BUSY_TIME{50};
+#else
+static constexpr std::chrono::microseconds GPU_LOOP_MAX_BUSY_TIME{0};
+#endif
+
 // Description: Main FIFO update loop
 // Purpose: Keep the Core HW updated about the CPU-GPU distance
 void FifoManager::RunGpuLoop()
@@ -418,7 +433,7 @@ void FifoManager::RunGpuLoop()
           g_framebuffer_manager->RefreshPeekCache();
         }
       },
-      100);
+      100, GPU_LOOP_MAX_BUSY_TIME);
 }
 
 void FifoManager::FlushGpu()
