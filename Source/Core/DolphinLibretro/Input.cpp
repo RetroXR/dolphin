@@ -65,6 +65,7 @@
 #define RETRO_DEVICE_WIIMOTE_MP_NC ((9 << 8) | RETRO_DEVICE_JOYPAD)
 #define RETRO_DEVICE_WIIMOTE_MP_CC ((10 << 8) | RETRO_DEVICE_JOYPAD)
 #define RETRO_DEVICE_WIIMOTE_MP_CC_PRO ((11 << 8) | RETRO_DEVICE_JOYPAD)
+#define RETRO_DEVICE_GC_BONGOS ((12 << 8) | RETRO_DEVICE_JOYPAD)
 
 /// The same remote with the dongle taken off, so everything downstream stays
 /// written against the five original ids.
@@ -579,6 +580,7 @@ void InitStage2()
 {
   static const struct retro_controller_description gcpad_desc[] = {
       {"GameCube Controller", RETRO_DEVICE_JOYPAD},
+      {"DK Bongos", RETRO_DEVICE_GC_BONGOS},
   };
 
   if (Core::System::GetInstance().IsWii() && !Config::Get(Config::MAIN_BLUETOOTH_PASSTHROUGH_ENABLED))
@@ -630,6 +632,7 @@ void InitStage2()
           {"WiiMote + MotionPlus + Classic Controller Pro", RETRO_DEVICE_WIIMOTE_MP_CC_PRO},
           {"Real WiiMote", RETRO_DEVICE_REAL_WIIMOTE},
           {"GameCube Controller", RETRO_DEVICE_GC_ON_WII},
+          {"DK Bongos", RETRO_DEVICE_GC_BONGOS},
       };
 
       const struct retro_controller_info ports[] = {
@@ -1316,7 +1319,8 @@ void retro_set_controller_port_device(unsigned port, unsigned device)
       si.ChangeDevice(Config::Get(Config::GetInfoForSIDevice(port - 4)), port - 4);
     }
   }
-  else if (!system.IsWii() || device == RETRO_DEVICE_GC_ON_WII || port > 3)
+  else if (!system.IsWii() || device == RETRO_DEVICE_GC_ON_WII ||
+           device == RETRO_DEVICE_GC_BONGOS || port > 3)
   {
     retro_set_controller_port_device_gc(port, device);
   }
@@ -1363,6 +1367,7 @@ void UpdateInputDescriptors()
       continue;
 
     case RETRO_DEVICE_GC_ON_WII:
+    case RETRO_DEVICE_GC_BONGOS:
       desc = Libretro::Input::descGC;
       break;
 
@@ -1505,13 +1510,22 @@ void retro_set_controller_port_device_gc(unsigned port, unsigned device)
 #endif
   auto& si = Core::System::GetInstance().GetSerialInterface();
 
-  if (device == RETRO_DEVICE_GC_ON_WII) // Disconnect Wii device if we're using GC controller as device type to avoid conflict
-    WiimoteCommon::OnSourceChanged(port, WiimoteSource::None);
-
   Core::System& system = Core::System::GetInstance();
 
-  Config::SetBaseOrCurrent(Config::GetInfoForSIDevice(port > 3 ? port - 4 : port),
-    system.IsTriforce() ? SerialInterface::SIDEVICE_AM_BASEBOARD : SerialInterface::SIDEVICE_GC_CONTROLLER);
+  // Disconnect Wii device if we're using GC controller as device type to avoid conflict
+  if (device == RETRO_DEVICE_GC_ON_WII ||
+      (device == RETRO_DEVICE_GC_BONGOS && system.IsWii() && port < 4))
+  {
+    WiimoteCommon::OnSourceChanged(port, WiimoteSource::None);
+  }
+
+  SerialInterface::SIDevices si_device = SerialInterface::SIDEVICE_GC_CONTROLLER;
+  if (system.IsTriforce())
+    si_device = SerialInterface::SIDEVICE_AM_BASEBOARD;
+  else if (device == RETRO_DEVICE_GC_BONGOS)
+    si_device = SerialInterface::SIDEVICE_GC_TARUKONGA;
+
+  Config::SetBaseOrCurrent(Config::GetInfoForSIDevice(port > 3 ? port - 4 : port), si_device);
   si.ChangeDevice(Config::Get(Config::GetInfoForSIDevice(port > 3 ? port - 4 : port)), port > 3 ? port - 4 : port);
 
   GCPad* gcPad = (GCPad*)Pad::GetConfig()->GetController(port > 3 ? port - 4 : port);
