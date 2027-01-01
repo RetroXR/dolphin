@@ -77,6 +77,10 @@
 #define RETRO_DEVICE_WIIMOTE_MP_NC ((9 << 8) | RETRO_DEVICE_JOYPAD)
 #define RETRO_DEVICE_WIIMOTE_MP_CC ((10 << 8) | RETRO_DEVICE_JOYPAD)
 #define RETRO_DEVICE_WIIMOTE_MP_CC_PRO ((11 << 8) | RETRO_DEVICE_JOYPAD)
+// The DK Bongos: A/X the right drum, B/Y the left, R the clap. A device of their
+// own because Donkey Konga reads a standard pad differently: there all four of
+// those buttons are the right drum. The same id on a GameCube and on a Wii.
+#define RETRO_DEVICE_GC_BONGOS ((12 << 8) | RETRO_DEVICE_JOYPAD)
 
 /// The same remote with the dongle taken back off, or the id unchanged when it
 /// never had one.
@@ -616,6 +620,7 @@ void InitStage2()
 {
   static const struct retro_controller_description gcpad_desc[] = {
       {"GameCube Controller", RETRO_DEVICE_JOYPAD},
+      {"DK Bongos", RETRO_DEVICE_GC_BONGOS},
   };
 
   if (Core::System::GetInstance().IsWii() && !Config::Get(Config::MAIN_BLUETOOTH_PASSTHROUGH_ENABLED))
@@ -667,6 +672,7 @@ void InitStage2()
           {"WiiMote + MotionPlus + Classic Controller Pro", RETRO_DEVICE_WIIMOTE_MP_CC_PRO},
           {"Real WiiMote", RETRO_DEVICE_REAL_WIIMOTE},
           {"GameCube Controller", RETRO_DEVICE_GC_ON_WII},
+          {"DK Bongos", RETRO_DEVICE_GC_BONGOS},
           {"Game Boy Advance (link cable)", RETRO_DEVICE_GBA_LINK},
       };
 
@@ -1268,7 +1274,8 @@ void retro_set_controller_port_device(unsigned port, unsigned device)
       si.ChangeDevice(Config::Get(Config::GetInfoForSIDevice(port - 4)), port - 4);
     }
   }
-  else if (!system.IsWii() || device == RETRO_DEVICE_GC_ON_WII || port > 3)
+  else if (!system.IsWii() || device == RETRO_DEVICE_GC_ON_WII ||
+           device == RETRO_DEVICE_GC_BONGOS || port > 3)
   {
     retro_set_controller_port_device_gc(port, device);
   }
@@ -1312,6 +1319,7 @@ void retro_set_controller_port_device(unsigned port, unsigned device)
       continue;
 
     case RETRO_DEVICE_GC_ON_WII:
+    case RETRO_DEVICE_GC_BONGOS:
       desc = Libretro::Input::descGC;
       break;
 
@@ -1457,7 +1465,9 @@ void retro_set_controller_port_device_gc(unsigned port, unsigned device)
 #endif
   auto& si = Core::System::GetInstance().GetSerialInterface();
 
-  if (device == RETRO_DEVICE_GC_ON_WII) // Disconnect Wii device if we're using GC controller as device type to avoid conflict
+  // Disconnect Wii device if we're using GC controller as device type to avoid conflict
+  if (device == RETRO_DEVICE_GC_ON_WII ||
+      (device == RETRO_DEVICE_GC_BONGOS && Core::System::GetInstance().IsWii() && port < 4))
     WiimoteCommon::OnSourceChanged(port, WiimoteSource::None);
 
   Core::System& system = Core::System::GetInstance();
@@ -1475,6 +1485,11 @@ void retro_set_controller_port_device_gc(unsigned port, unsigned device)
     // one reaches an emulator running BESIDE this one, which is a console a
     // player can pick up.
     si_device = SerialInterface::SIDEVICE_GC_GBA;
+  }
+  else if (device == RETRO_DEVICE_GC_BONGOS && !system.IsTriforce())
+  {
+    si_device = SerialInterface::SIDEVICE_GC_TARUKONGA;
+    WARN_LOG_FMT(BOOT, "DK Bongos in controller socket {}", si_port + 1);
   }
 
   Config::SetBaseOrCurrent(Config::GetInfoForSIDevice(si_port), si_device);
